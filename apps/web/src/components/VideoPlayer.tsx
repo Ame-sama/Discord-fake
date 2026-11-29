@@ -1,0 +1,360 @@
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import type { VideoState } from "../types/watchParty";
+
+export interface VideoPlayerHandle {
+  applyRemoteState: (state: VideoState, targetTime: number, forceSeek?: boolean) => number;
+  getCurrentTime: () => number;
+  getIsPlaying: () => boolean;
+  getPlaybackRate: () => number;
+}
+
+interface VideoPlayerProps {
+  videoState: VideoState;
+  canControl: boolean;
+  onLocalAction: (
+    action: "play" | "pause" | "seek" | "rate",
+    currentTime: number,
+    playbackRate?: number
+  ) => void;
+}
+
+declare global {
+  interface Window {
+    YT?: {
+      Player: new (
+        element: HTMLElement | string,
+        options: Record<string, unknown>
+      ) => YTPlayer;
+      PlayerState: {
+        UNSTARTED: number;
+        ENDED: number;
+        PLAYING: number;
+        PAUSED: number;
+        BUFFERING: number;
+        CUED: number;
+      };
+    };
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+interface YTPlayer {
+  playVideo: () => void;
+  pauseVideo: () => void;
+  seekTo: (seconds: number, allowSeekAhead: boolean) => void;
+  loadVideoById: (videoId: string, startSeconds?: number) => void;
+  cueVideoById: (videoId: string, startSeconds?: number) => void;
+  getCurrentTime: () => number;
+  getPlayerState: () => number;
+  getPlaybackRate: () => number;
+  setPlaybackRate: (rate: number) => void;
+  mute: () => void;
+  destroy: () => void;
+}
+
+let ytApiPromise: Promise<void> | null = null;
+
+function loadYouTubeIframeApi(): Promise<void> {
+  if (window.YT && window.YT.Player) {
+    return Promise.resolve();
+  }
+  if (ytApiPromise) return ytApiPromise;
+
+  ytApiPromise = new Promise((resolve) => {
+    const prevCallback = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      if (prevCallback) prevCallback();
+      resolve();
+    };
+    const tag = document.createElement("script");
+    tag.src = "https://www.youtube.com/iframe_api";
+    document.head.appendChild(tag);
+  });
+
+  return ytApiPromise;
+}
+
+const DRIFT_SEEK_THRESHOLD_SEC = 0.6;
+
+export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
+  ({ videoState, canControl, onLocalAction }, ref) => {
+    const ytContainerRef = useRef<HTMLDivElement | null>(null);
+    const ytPlayerRef = useRef<YTPlayer | null>(null);
+    const html5Ref = useRef<HTMLVideoElement | null>(null);
+
+    const isRemoteUpdateRef = useRef(false);
+    const remoteLockTimerRef = useRef<number | null>(null);
+    const lastYtTimeRef = useRef(0);
+    const [ytReady, setYtReady] = useState(false);
+
+    // Keep latest callbacks in refs to avoid recreating YT player
+    const onLocalActionRef = useRef(onLocalAction);
+    onLocalActionRef.current = onLocalAction;
+    const canControlRef = useRef(canControl);
+    canControlRef.current = canControl;
+    const videoStateRef = useRef(videoState);
+    videoStateRef.current = videoState;
+
+    const lockRemoteUpdates = (ms = 650) => {
+      isRemoteUpdateRef.current = true;
+      if (remoteLockTimerRef.current) {
+        window.clearTimeout(remoteLockTimerRef.current);
+      }
+      remoteLockTimerRef.current = window.setTimeout(() => {
+        isRemoteUpdateRef.current = false;
+      }, ms);
+    };
+
+    // Initialize YouTube Player when videoType === 'youtube'
+    useEffect(() => {
+      if (videoState.videoType !== "youtube") {
+        if (ytPlayerRef.current) {
+          ytPlayerRef.current.destroy();
+          ytPlayerRef.current = null;
+          setYtReady(false);
+        }
+        return;
+      }
+
+      let cancelled = false;
+
+      loadYouTubeIframeApi().then(() => {
+        if (cancelled || !ytContainerRef.current || !window.YT) return;
+
+        // If player already exists, just load new videoId
+        if (ytPlayerRef.current) {
+          lockRemoteUpdates(800);
+          if (videoStateRef.current.isPlaying) {
+            ytPlayerRef.current.loadVideoById(
+              videoState.videoIdOrSrc,
+              videoStateRef.current.currentTime
+            );
+          } else {
+            ytPlayerRef.current.cueVideoById(
+              videoState.videoIdOrSrc,
+              videoStateRef.current.currentTime
+            );
+          }
+          return;
+        }
+
+        const playerDiv = document.createElement("div");
+        ytContainerRef.current.innerHTML = "";
+        ytContainerRef.current.appendChild(playerDiv);
+
+        ytPlayerRef.current = new window.YT.Player(playerDiv, {
+          videoId: videoState.videoIdOrSrc,
+          width: "100%",
+          height: "100%",
+          playerVars: {
+            autoplay: 0,
+            rel: 0,
+            modestbranding: 1,
+            playsinline: 1,
+          },
+          events: {
+            onReady: (event: { target: YTPlayer }) => {
+              if (cancelled) return;
+              setYtReady(true);
+              lockRemoteUpdates(800);
+              const vs = videoStateRef.current;
+              if (vs.currentTime > 0) {
+                event.target.seekTo(vs.currentTime, true);
+              }
+              if (vs.isPlaying) {
+                event.target.playVideo();
+              }
+            },
+            onStateChange: (event: { data: number; target: YTPlayer }) => {
+              if (isRemoteUpdateRef.current) return;
+              if (!canControlRef.current) return;
+
+              const YTState = window.YT?.PlayerState;
+              if (!YTState) return;
+
+              const currentTime = event.target.getCurrentTime();
+              const rate = event.target.getPlaybackRate();
+
+              if (event.data === YTState.PLAYING) {
+                // Detect if user seeked significantly before playing
+                if (Math.abs(currentTime - lastYtTimeRef.current) > 1.5) {
+                  onLocalActionRef.current("seek", currentTime, rate);
+                }
+                onLocalActionRef.current("play", currentTime, rate);
+              } else if (event.data === YTState.PAUSED) {
+                onLocalActionRef.current("pause", currentTime, rate);
+              }
+              lastYtTimeRef.current = currentTime;
+            },
+            onPlaybackRateChange: (event: { data: number; target: YTPlayer }) => {
+              if (isRemoteUpdateRef.current || !canControlRef.current) return;
+              onLocalActionRef.current(
+                "rate",
+                event.target.getCurrentTime(),
+                event.data
+              );
+            },
+          },
+        });
+      });
+
+      return () => {
+        cancelled = true;
+      };
+    }, [videoState.videoType, videoState.videoIdOrSrc]);
+
+    // Periodic YT seek detector (when user scrubs timeline while playing/paused)
+    useEffect(() => {
+      if (videoState.videoType !== "youtube" || !ytReady) return;
+      const timer = window.setInterval(() => {
+        const player = ytPlayerRef.current;
+        if (!player || isRemoteUpdateRef.current) return;
+        const cur = player.getCurrentTime();
+        const diff = Math.abs(cur - lastYtTimeRef.current);
+        // Normal playback advances ~0.5s per 500ms tick; > 2.2s indicates manual seek
+        if (diff > 2.2 && canControlRef.current) {
+          onLocalActionRef.current("seek", cur, player.getPlaybackRate());
+        }
+        lastYtTimeRef.current = cur;
+      }, 500);
+      return () => window.clearInterval(timer);
+    }, [videoState.videoType, ytReady]);
+
+    useImperativeHandle(ref, () => ({
+      applyRemoteState(state: VideoState, targetTime: number, forceSeek = false) {
+        lockRemoteUpdates(700);
+
+        if (state.videoType === "youtube") {
+          const player = ytPlayerRef.current;
+          if (!player) return 0;
+
+          const current = player.getCurrentTime();
+          const driftSec = Math.abs(current - targetTime);
+
+          if (forceSeek || driftSec >= DRIFT_SEEK_THRESHOLD_SEC) {
+            player.seekTo(targetTime, true);
+            lastYtTimeRef.current = targetTime;
+          }
+
+          if (player.getPlaybackRate() !== state.playbackRate) {
+            player.setPlaybackRate(state.playbackRate);
+          }
+
+          const YTState = window.YT?.PlayerState;
+          if (YTState) {
+            const pState = player.getPlayerState();
+            if (state.isPlaying && pState !== YTState.PLAYING) {
+              player.playVideo();
+            } else if (!state.isPlaying && pState === YTState.PLAYING) {
+              player.pauseVideo();
+            }
+          }
+          return Math.round(driftSec * 1000);
+        } else {
+          const video = html5Ref.current;
+          if (!video) return 0;
+
+          const driftSec = Math.abs(video.currentTime - targetTime);
+          if (forceSeek || driftSec >= DRIFT_SEEK_THRESHOLD_SEC) {
+            video.currentTime = targetTime;
+          }
+          if (video.playbackRate !== state.playbackRate) {
+            video.playbackRate = state.playbackRate;
+          }
+          if (state.isPlaying && video.paused) {
+            video.play().catch(() => {
+              // Autoplay might be blocked before user interaction; user can click Resync
+            });
+          } else if (!state.isPlaying && !video.paused) {
+            video.pause();
+          }
+          return Math.round(driftSec * 1000);
+        }
+      },
+
+      getCurrentTime() {
+        if (videoStateRef.current.videoType === "youtube") {
+          return ytPlayerRef.current?.getCurrentTime() ?? 0;
+        }
+        return html5Ref.current?.currentTime ?? 0;
+      },
+
+      getIsPlaying() {
+        if (videoStateRef.current.videoType === "youtube") {
+          const YTState = window.YT?.PlayerState;
+          return ytPlayerRef.current?.getPlayerState() === YTState?.PLAYING;
+        }
+        return html5Ref.current ? !html5Ref.current.paused : false;
+      },
+
+      getPlaybackRate() {
+        if (videoStateRef.current.videoType === "youtube") {
+          return ytPlayerRef.current?.getPlaybackRate() ?? 1;
+        }
+        return html5Ref.current?.playbackRate ?? 1;
+      },
+    }));
+
+    return (
+      <div className="relative w-full aspect-video bg-black rounded-2xl overflow-hidden border border-white/10 shadow-2xl">
+        {videoState.videoType === "youtube" ? (
+          <div ref={ytContainerRef} className="w-full h-full" />
+        ) : (
+          <video
+            ref={html5Ref}
+            src={videoState.videoIdOrSrc}
+            controls
+            playsInline
+            className="w-full h-full object-contain bg-black"
+            onPlay={(e) => {
+              if (isRemoteUpdateRef.current || !canControlRef.current) return;
+              onLocalActionRef.current(
+                "play",
+                e.currentTarget.currentTime,
+                e.currentTarget.playbackRate
+              );
+            }}
+            onPause={(e) => {
+              if (isRemoteUpdateRef.current || !canControlRef.current) return;
+              onLocalActionRef.current(
+                "pause",
+                e.currentTarget.currentTime,
+                e.currentTarget.playbackRate
+              );
+            }}
+            onSeeked={(e) => {
+              if (isRemoteUpdateRef.current || !canControlRef.current) return;
+              onLocalActionRef.current(
+                "seek",
+                e.currentTarget.currentTime,
+                e.currentTarget.playbackRate
+              );
+            }}
+            onRateChange={(e) => {
+              if (isRemoteUpdateRef.current || !canControlRef.current) return;
+              onLocalActionRef.current(
+                "rate",
+                e.currentTarget.currentTime,
+                e.currentTarget.playbackRate
+              );
+            }}
+          />
+        )}
+
+        {!canControl && (
+          <div className="pointer-events-none absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/70 border border-white/10 text-[11px] text-amber-300 backdrop-blur-sm">
+            Chế độ chỉ Host điều khiển
+          </div>
+        )}
+      </div>
+    );
+  }
+);
+
+VideoPlayer.displayName = "VideoPlayer";

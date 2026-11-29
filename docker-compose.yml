@@ -1,0 +1,33 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - mongo
+    environment:
+      - PORT=4000
+      - CLIENT_ORIGIN=${CLIENT_ORIGIN:-http://localhost}
+      - MONGODB_URI=mongodb://mongo:27017/cinesync
+      - JWT_SECRET=${JWT_SECRET:-cinesync_prod_secret_change_me}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "80:80"
+
+volumes:
+  mongo_data:

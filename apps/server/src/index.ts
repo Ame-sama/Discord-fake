@@ -1,0 +1,411 @@
+import express from "express";
+import cors from "cors";
+import { createServer } from "http";
+import { Server } from "socket.io";
+import dotenv from "dotenv";
+import bcrypt from "bcryptjs";
+import { ChatMessage, ControlMode, parseVideoUrl, roomStore } from "./roomStore.js";
+import { connectDB, isDbConnected } from "./db.js";
+import authRouter from "./routes/auth.js";
+import { RoomModel } from "./models/Room.js";
+import { MessageModel } from "./models/Message.js";
+import { summarizeRoomChat } from "./services/aiClient.js";
+
+dotenv.config();
+connectDB();
+
+const app = express();
+const PORT = process.env.PORT || 4000;
+const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+
+app.use(cors({ origin: CLIENT_ORIGIN, credentials: true }));
+app.use(express.json());
+
+app.use("/api/auth", authRouter);
+
+app.get("/api/health", (_req, res) => {
+  res.json({
+    status: "ok",
+    service: "watch-party-server",
+    dbConnected: isDbConnected(),
+    timestamp: Date.now(),
+  });
+});
+
+app.get("/api/rooms", (_req, res) => {
+  res.json({
+    rooms: roomStore.getAllPublicRooms(),
+  });
+});
+
+app.post("/api/rooms/:roomId/summarize", async (req, res) => {
+  const { roomId } = req.params;
+  const room = roomStore.getRoom(roomId);
+  if (!room) {
+    res.status(404).json({ error: "Không tìm thấy phòng đang hoạt động." });
+    return;
+  }
+  const result = await summarizeRoomChat(room.roomName, room.messages);
+  res.json(result);
+});
+
+async function persistMessage(msg: ChatMessage) {
+  if (!isDbConnected()) return;
+  try {
+    await MessageModel.create({
+      msgId: msg.id,
+      roomId: msg.roomId,
+      sender: msg.sender,
+      isHost: msg.isHost,
+      text: msg.text,
+      videoTime: msg.videoTime,
+      replyTo: msg.replyTo,
+      type: msg.type,
+      createdAt: msg.createdAt,
+    });
+  } catch (err) {
+    console.error("[MongoDB] Lỗi lưu tin nhắn:", err);
+  }
+}
+
+const httpServer = createServer(app);
+const io = new Server(httpServer, {
+  cors: {
+    origin: CLIENT_ORIGIN,
+    methods: ["GET", "POST"],
+    credentials: true,
+  },
+});
+
+interface JoinRoomPayload {
+  roomId: string;
+  roomName?: string;
+  nickname: string;
+  password?: string;
+}
+
+interface SyncActionPayload {
+  roomId: string;
+  action: "play" | "pause" | "seek" | "rate" | "change_video";
+  currentTime: number;
+  playbackRate?: number;
+  videoUrl?: string;
+}
+
+interface HeartbeatPayload {
+  roomId: string;
+  currentTime: number;
+  isPlaying: boolean;
+  playbackRate: number;
+}
+
+io.on("connection", (socket) => {
+  console.log(`[Socket] Connected: ${socket.id}`);
+
+  socket.on("join_room", async (payload: JoinRoomPayload) => {
+    const { roomId, roomName, nickname, password } = payload;
+    if (!roomId) return;
+
+    let existingRoom = roomStore.getRoom(roomId);
+    let dbRoom = null;
+
+    if (!existingRoom && isDbConnected()) {
+      try {
+        dbRoom = await RoomModel.findOne({ roomId }).lean();
+      } catch (err) {
+        console.error("[MongoDB] Lỗi đọc phòng:", err);
+      }
+    }
+
+    const requiredHash = existingRoom?.passwordHash || dbRoom?.passwordHash;
+    if (requiredHash) {
+      if (!password) {
+        socket.emit("room_password_required", { error: "" });
+        return;
+      }
+      const match = await bcrypt.compare(password, requiredHash);
+      if (!match) {
+        socket.emit("room_password_required", {
+          error: "Mật khẩu phòng không chính xác.",
+        });
+        return;
+      }
+    }
+
+    let initialMessages: ChatMessage[] = [];
+    if (!existingRoom && isDbConnected()) {
+      try {
+        const docs = await MessageModel.find({ roomId })
+          .sort({ createdAt: -1 })
+          .limit(50)
+          .lean();
+        initialMessages = docs.reverse().map((d) => ({
+          id: d.msgId,
+          roomId: d.roomId,
+          senderSocketId: "history",
+          sender: d.sender,
+          isHost: d.isHost,
+          text: d.text,
+          videoTime: d.videoTime,
+          replyTo: d.replyTo,
+          type: d.type,
+          createdAt: d.createdAt,
+        }));
+      } catch (err) {
+        console.error("[MongoDB] Lỗi tải lịch sử chat:", err);
+      }
+    }
+
+    let newPasswordHash: string | undefined = requiredHash;
+    if (!existingRoom && !dbRoom && password?.trim()) {
+      newPasswordHash = await bcrypt.hash(password.trim(), 10);
+    }
+
+    socket.join(roomId);
+    const { room, member, isNewRoom } = roomStore.joinRoom(
+      roomId,
+      socket.id,
+      nickname,
+      {
+        roomName: roomName || dbRoom?.roomName,
+        passwordHash: newPasswordHash,
+        videoUrl: dbRoom?.videoUrl,
+        controlMode: dbRoom?.controlMode,
+        initialMessages,
+      }
+    );
+
+    if (isNewRoom && isDbConnected()) {
+      RoomModel.findOneAndUpdate(
+        { roomId },
+        {
+          roomId,
+          roomName: room.roomName,
+          hostName: member.nickname,
+          videoUrl: room.videoState.videoUrl,
+          controlMode: room.controlMode,
+          ...(newPasswordHash ? { passwordHash: newPasswordHash } : {}),
+          lastActiveAt: new Date(),
+        },
+        { upsert: true, new: true }
+      ).catch((err) => console.error("[MongoDB] Lỗi upsert phòng:", err));
+    }
+
+    // Strip passwordHash before sending room state to client
+    const safeRoom = { ...room, passwordHash: undefined };
+    socket.emit("room_state", {
+      room: safeRoom,
+      self: member,
+      serverNow: Date.now(),
+    });
+
+    const joinMsg: ChatMessage = {
+      id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      roomId,
+      senderSocketId: "system",
+      sender: "Hệ thống",
+      isHost: false,
+      text: `${member.nickname} đã tham gia phòng`,
+      type: "system",
+      createdAt: Date.now(),
+    };
+    roomStore.addMessage(roomId, joinMsg);
+    socket.to(roomId).emit("chat_message", joinMsg);
+
+    io.to(roomId).emit("members_updated", {
+      members: room.members,
+      hostSocketId: room.hostSocketId,
+    });
+
+    console.log(
+      `[Room:${roomId}] ${member.nickname} joined (host=${member.isHost}, total=${room.members.length})`
+    );
+  });
+
+  socket.on("sync_action", (payload: SyncActionPayload) => {
+    const room = roomStore.getRoom(payload.roomId);
+    if (!room) return;
+
+    if (!roomStore.canControl(room, socket.id)) {
+      socket.emit("sync_denied", {
+        reason: "Chỉ Host mới có quyền điều khiển video trong phòng này.",
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const vs = room.videoState;
+
+    if (payload.action === "change_video" && payload.videoUrl) {
+      const parsed = parseVideoUrl(payload.videoUrl);
+      vs.videoUrl = payload.videoUrl.trim();
+      vs.videoType = parsed.videoType;
+      vs.videoIdOrSrc = parsed.videoIdOrSrc;
+      vs.currentTime = 0;
+      vs.isPlaying = true;
+      vs.updatedAt = now;
+
+      if (isDbConnected()) {
+        RoomModel.updateOne(
+          { roomId: payload.roomId },
+          { videoUrl: vs.videoUrl, lastActiveAt: new Date() }
+        ).catch(() => {});
+      }
+    } else {
+      vs.currentTime = payload.currentTime;
+      if (typeof payload.playbackRate === "number") {
+        vs.playbackRate = payload.playbackRate;
+      }
+      if (payload.action === "play") vs.isPlaying = true;
+      if (payload.action === "pause") vs.isPlaying = false;
+      vs.updatedAt = now;
+    }
+
+    socket.to(payload.roomId).emit("sync_state", {
+      action: payload.action,
+      videoState: vs,
+      actorSocketId: socket.id,
+      serverNow: now,
+    });
+  });
+
+  socket.on("heartbeat", (payload: HeartbeatPayload) => {
+    const room = roomStore.getRoom(payload.roomId);
+    if (!room || room.hostSocketId !== socket.id) return;
+
+    const now = Date.now();
+    room.videoState.currentTime = payload.currentTime;
+    room.videoState.isPlaying = payload.isPlaying;
+    room.videoState.playbackRate = payload.playbackRate;
+    room.videoState.updatedAt = now;
+
+    socket.to(payload.roomId).emit("heartbeat_sync", {
+      videoState: room.videoState,
+      serverNow: now,
+    });
+  });
+
+  socket.on(
+    "change_control_mode",
+    (payload: { roomId: string; controlMode: ControlMode }) => {
+      const room = roomStore.getRoom(payload.roomId);
+      if (!room || room.hostSocketId !== socket.id) return;
+
+      room.controlMode = payload.controlMode;
+      if (isDbConnected()) {
+        RoomModel.updateOne(
+          { roomId: payload.roomId },
+          { controlMode: room.controlMode }
+        ).catch(() => {});
+      }
+
+      io.to(payload.roomId).emit("control_mode_updated", {
+        controlMode: room.controlMode,
+      });
+    }
+  );
+
+  socket.on("request_sync", (payload: { roomId: string }) => {
+    const room = roomStore.getRoom(payload.roomId);
+    if (!room) return;
+    socket.emit("sync_state", {
+      action: "seek",
+      videoState: room.videoState,
+      actorSocketId: room.hostSocketId,
+      serverNow: Date.now(),
+    });
+  });
+
+  socket.on(
+    "send_message",
+    (payload: {
+      roomId: string;
+      text: string;
+      videoTime?: number;
+      replyTo?: { id: string; sender: string; text: string };
+    }) => {
+      const text = payload.text?.trim();
+      if (!text) return;
+      const member = roomStore.getMember(payload.roomId, socket.id);
+      if (!member) return;
+
+      const msg: ChatMessage = {
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        roomId: payload.roomId,
+        senderSocketId: socket.id,
+        sender: member.nickname,
+        isHost: member.isHost,
+        text: text.slice(0, 1000),
+        videoTime: payload.videoTime,
+        replyTo: payload.replyTo,
+        type: "user",
+        createdAt: Date.now(),
+      };
+
+      roomStore.addMessage(payload.roomId, msg);
+      io.to(payload.roomId).emit("chat_message", msg);
+      persistMessage(msg);
+    }
+  );
+
+  socket.on("typing_start", (payload: { roomId: string }) => {
+    const member = roomStore.getMember(payload.roomId, socket.id);
+    if (!member) return;
+    socket.to(payload.roomId).emit("user_typing", {
+      socketId: socket.id,
+      nickname: member.nickname,
+      isTyping: true,
+    });
+  });
+
+  socket.on("typing_stop", (payload: { roomId: string }) => {
+    const member = roomStore.getMember(payload.roomId, socket.id);
+    if (!member) return;
+    socket.to(payload.roomId).emit("user_typing", {
+      socketId: socket.id,
+      nickname: member.nickname,
+      isTyping: false,
+    });
+  });
+
+  socket.on("send_reaction", (payload: { roomId: string; emoji: string }) => {
+    const member = roomStore.getMember(payload.roomId, socket.id);
+    if (!member || !payload.emoji) return;
+    io.to(payload.roomId).emit("reaction_burst", {
+      id: `react-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      emoji: payload.emoji,
+      sender: member.nickname,
+      xPercent: Math.floor(15 + Math.random() * 70),
+    });
+  });
+
+  socket.on("disconnect", (reason) => {
+    const result = roomStore.leaveRoom(socket.id);
+    if (result && result.room) {
+      if (result.leftNickname) {
+        const leaveMsg: ChatMessage = {
+          id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          roomId: result.roomId,
+          senderSocketId: "system",
+          sender: "Hệ thống",
+          isHost: false,
+          text: `${result.leftNickname} đã rời phòng`,
+          type: "system",
+          createdAt: Date.now(),
+        };
+        roomStore.addMessage(result.roomId, leaveMsg);
+        io.to(result.roomId).emit("chat_message", leaveMsg);
+      }
+
+      io.to(result.roomId).emit("members_updated", {
+        members: result.room.members,
+        hostSocketId: result.room.hostSocketId,
+      });
+    }
+    console.log(`[Socket] Disconnected: ${socket.id} (${reason})`);
+  });
+});
+
+httpServer.listen(PORT, () => {
+  console.log(`[Server] Running on http://localhost:${PORT}`);
+});
