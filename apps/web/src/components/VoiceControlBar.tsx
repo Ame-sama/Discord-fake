@@ -69,36 +69,38 @@ export function VoiceControlBar({
     (m) => m.socketId !== selfSocketId
   );
 
+  if (!inVoice) {
+    return (
+      <button
+        type="button"
+        onClick={onJoinVoice}
+        className="px-2.5 py-1.5 rounded-md bg-[#23A55A] hover:bg-[#1A8245] text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+        title="Tham gia phòng thoại chung"
+      >
+        <Volume2 className="w-3.5 h-3.5" />
+        Vào Voice
+      </button>
+    );
+  }
+
   return (
     <div ref={containerRef} className="relative flex items-center gap-1.5">
       {/* Split Mic Pill (Discord Style) */}
       <div
         className={`flex items-center rounded-lg overflow-hidden transition ${
-          !inVoice
-            ? "bg-[#2B2D31] text-[#B5BAC1]"
-            : isMuted
+          isMuted
             ? "bg-[#383A40] text-[#FA777C]"
             : "bg-[#2B2D31] text-[#DBDEE1]"
         }`}
       >
         <button
           type="button"
-          onClick={inVoice ? onToggleMute : onJoinVoice}
+          onClick={onToggleMute}
           className="p-2 hover:bg-white/10 transition cursor-pointer"
-          title={
-            !inVoice
-              ? "Tham gia Voice để nói chuyện"
-              : isMuted
-              ? "Bật Mic của tôi"
-              : "Tắt Mic của tôi"
-          }
+          title={isMuted ? "Bật Mic của tôi" : "Tắt Mic của tôi"}
         >
-          {!inVoice || isMuted ? (
-            <MicOff
-              className={`w-4 h-4 ${
-                inVoice && isMuted ? "text-[#FA777C]" : "text-[#B5BAC1]"
-              }`}
-            />
+          {isMuted ? (
+            <MicOff className="w-4 h-4 text-[#FA777C]" />
           ) : (
             <Mic className="w-4 h-4 text-[#23A55A]" />
           )}
@@ -114,7 +116,7 @@ export function VoiceControlBar({
         >
           <ChevronDown
             className={`w-3.5 h-3.5 ${
-              inVoice && isMuted ? "text-[#FA777C]" : "text-[#B5BAC1]"
+              isMuted ? "text-[#FA777C]" : "text-[#B5BAC1]"
             }`}
           />
         </button>
