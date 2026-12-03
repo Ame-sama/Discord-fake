@@ -21,11 +21,13 @@ interface VoiceControlBarProps {
   voiceMembers: RoomMember[];
   selfSocketId?: string;
   mutedPeers: Record<string, boolean>;
+  peerVolumes: Record<string, number>;
   onJoinVoice: () => void;
   onLeaveVoice: () => void;
   onToggleMute: () => void;
   onToggleDeafen: () => void;
   onToggleMutePeer: (socketId: string) => void;
+  onSetPeerVolume: (socketId: string, volume: number) => void;
   onSwitchMic: (deviceId: string) => void;
 }
 
@@ -38,11 +40,13 @@ export function VoiceControlBar({
   voiceMembers,
   selfSocketId,
   mutedPeers,
+  peerVolumes,
   onJoinVoice,
   onLeaveVoice,
   onToggleMute,
   onToggleDeafen,
   onToggleMutePeer,
+  onSetPeerVolume,
   onSwitchMic,
 }: VoiceControlBarProps) {
   const [openMenu, setOpenMenu] = useState<"mic" | "deafen" | null>(null);
@@ -159,7 +163,7 @@ export function VoiceControlBar({
 
       {/* Mic Popover Menu */}
       {openMenu === "mic" && (
-        <div className="absolute bottom-11 right-0 w-60 bg-[#111214] border border-[#2B2D31] rounded-lg shadow-2xl p-2 z-50 space-y-1.5 text-xs">
+        <div className="absolute bottom-11 left-0 w-56 bg-[#111214] border border-[#2B2D31] rounded-lg shadow-2xl p-2 z-50 space-y-1.5 text-xs">
           <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#949BA4]">
             Thiết bị Micro
           </div>
@@ -219,9 +223,9 @@ export function VoiceControlBar({
         </div>
       )}
 
-      {/* Room Audio / Per-user Mute Popover Menu */}
+      {/* Room Audio / Per-user Volume & Mute Popover Menu */}
       {openMenu === "deafen" && (
-        <div className="absolute bottom-11 right-0 w-64 bg-[#111214] border border-[#2B2D31] rounded-lg shadow-2xl p-2 z-50 space-y-1.5 text-xs">
+        <div className="absolute bottom-11 left-0 w-60 bg-[#111214] border border-[#2B2D31] rounded-lg shadow-2xl p-2 z-50 space-y-1.5 text-xs">
           <button
             type="button"
             onClick={() => {
@@ -244,37 +248,58 @@ export function VoiceControlBar({
           <div className="h-px bg-[#2B2D31] my-1" />
 
           <div className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#949BA4]">
-            Tắt tiếng người ồn ({otherVoiceMembers.length})
+            Âm lượng từng người ({otherVoiceMembers.length})
           </div>
           {otherVoiceMembers.length === 0 ? (
             <div className="px-2 py-1 text-[#6D6F78]">
               Chưa có ai khác trong Voice
             </div>
           ) : (
-            otherVoiceMembers.map((m) => {
-              const peerMuted = Boolean(mutedPeers[m.socketId]);
-              return (
-                <button
-                  key={m.socketId}
-                  type="button"
-                  onClick={() => onToggleMutePeer(m.socketId)}
-                  className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded hover:bg-[#2B2D31] text-[#DBDEE1] cursor-pointer"
-                >
-                  <span className="truncate">{m.nickname}</span>
-                  {peerMuted ? (
-                    <span className="inline-flex items-center gap-1 text-[#FA777C] shrink-0">
-                      <VolumeX className="w-3.5 h-3.5" />
-                      Đã tắt
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-[#23A55A] shrink-0">
-                      <Volume2 className="w-3.5 h-3.5" />
-                      Đang nghe
-                    </span>
-                  )}
-                </button>
-              );
-            })
+            <div className="space-y-2 max-h-48 overflow-y-auto px-1">
+              {otherVoiceMembers.map((m) => {
+                const peerMuted = Boolean(mutedPeers[m.socketId]);
+                const vol = peerMuted ? 0 : peerVolumes[m.socketId] ?? 100;
+                return (
+                  <div
+                    key={m.socketId}
+                    className="p-1.5 rounded bg-[#1E1F22] space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-medium text-[#DBDEE1]">
+                        {m.nickname}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onToggleMutePeer(m.socketId)}
+                        className="inline-flex items-center gap-1 text-[11px] cursor-pointer shrink-0"
+                        title={peerMuted ? "Bỏ tắt tiếng" : "Tắt tiếng nhanh"}
+                      >
+                        {peerMuted || vol === 0 ? (
+                          <VolumeX className="w-3.5 h-3.5 text-[#FA777C]" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5 text-[#23A55A]" />
+                        )}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={vol}
+                        onChange={(e) =>
+                          onSetPeerVolume(m.socketId, Number(e.target.value))
+                        }
+                        className="flex-1 h-1.5 accent-[#5865F2] cursor-pointer"
+                      />
+                      <span className="w-8 text-right font-mono text-[10px] text-[#949BA4]">
+                        {vol}%
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       )}

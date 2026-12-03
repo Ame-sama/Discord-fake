@@ -117,6 +117,7 @@ export default function RoomPage() {
     isMuted,
     isDeafened,
     mutedPeers,
+    peerVolumes,
     audioInputs,
     selectedMicId,
     voiceError,
@@ -125,6 +126,7 @@ export default function RoomPage() {
     toggleMute,
     toggleDeafen,
     toggleMutePeer,
+    setPeerVolume,
     switchMicrophone,
   } = useVoiceChat(socket, roomId);
 
@@ -342,47 +344,71 @@ export default function RoomPage() {
               .map((m) => {
                 const isSelf = m.socketId === socket?.id;
                 const peerMutedLocally = Boolean(mutedPeers[m.socketId]);
+                const vol = peerMutedLocally
+                  ? 0
+                  : peerVolumes[m.socketId] ?? 100;
                 return (
                   <div
                     key={`voice-${m.socketId}`}
-                    className="group flex items-center justify-between pl-6 pr-2 py-1 text-xs text-[#DBDEE1] rounded hover:bg-[#35373C]"
+                    className="group pl-6 pr-2 py-1.5 text-xs text-[#DBDEE1] rounded hover:bg-[#35373C] space-y-1.5"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <UserAvatar name={m.nickname} size="sm" online />
-                      <span className="truncate">
-                        {m.nickname}
-                        {isSelf ? " (Bạn)" : ""}
-                      </span>
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <UserAvatar name={m.nickname} size="sm" online />
+                        <span className="truncate">
+                          {m.nickname}
+                          {isSelf ? " (Bạn)" : ""}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            onClick={() => toggleMutePeer(m.socketId)}
+                            className={`p-1 rounded transition cursor-pointer ${
+                              peerMutedLocally || vol === 0
+                                ? "bg-[#DA373C]/20 text-[#FA777C]"
+                                : "opacity-75 group-hover:opacity-100 hover:bg-white/10 text-[#B5BAC1]"
+                            }`}
+                            title={
+                              peerMutedLocally || vol === 0
+                                ? `Bỏ tắt âm ${m.nickname}`
+                                : `Tắt âm ${m.nickname}`
+                            }
+                          >
+                            {peerMutedLocally || vol === 0 ? (
+                              <VolumeX className="w-3.5 h-3.5" />
+                            ) : (
+                              <Volume2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
+                        {m.isMuted ? (
+                          <MicOff className="w-3.5 h-3.5 text-[#FA777C]" />
+                        ) : (
+                          <Mic className="w-3.5 h-3.5 text-[#23A55A]" />
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {!isSelf && (
-                        <button
-                          type="button"
-                          onClick={() => toggleMutePeer(m.socketId)}
-                          className={`p-1 rounded transition cursor-pointer ${
-                            peerMutedLocally
-                              ? "bg-[#DA373C]/20 text-[#FA777C]"
-                              : "opacity-70 group-hover:opacity-100 hover:bg-white/10 text-[#B5BAC1]"
-                          }`}
-                          title={
-                            peerMutedLocally
-                              ? `Bỏ tắt âm ${m.nickname}`
-                              : `Tắt âm ${m.nickname} (nếu ồn)`
+
+                    {!isSelf && (
+                      <div className="flex items-center gap-2 pl-1">
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={vol}
+                          onChange={(e) =>
+                            setPeerVolume(m.socketId, Number(e.target.value))
                           }
-                        >
-                          {peerMutedLocally ? (
-                            <VolumeX className="w-3.5 h-3.5" />
-                          ) : (
-                            <Volume2 className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      )}
-                      {m.isMuted ? (
-                        <MicOff className="w-3.5 h-3.5 text-[#FA777C]" />
-                      ) : (
-                        <Mic className="w-3.5 h-3.5 text-[#23A55A]" />
-                      )}
-                    </div>
+                          className="flex-1 h-1 accent-[#5865F2] cursor-pointer"
+                          title={`Âm lượng của ${m.nickname}: ${vol}%`}
+                        />
+                        <span className="w-7 text-right font-mono text-[10px] text-[#949BA4]">
+                          {vol}%
+                        </span>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -513,52 +539,57 @@ export default function RoomPage() {
           </div>
         </div>
 
-        {/* Bottom User Profile Bar + Discord Split Voice Controls */}
-        <div className="h-[58px] bg-[#232428] px-2.5 flex items-center justify-between gap-1.5 shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Voice Controls Strip (Positioned above User Profile Bar so name is never truncated) */}
+        <div className="bg-[#232428] border-t border-b border-[#1E1F22] px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+          <span className="text-[11px] font-semibold text-[#949BA4]">
+            {inVoice ? (
+              <span className="text-[#23A55A]">Voice đã kết nối</span>
+            ) : (
+              "Điều khiển Voice"
+            )}
+          </span>
+          <VoiceControlBar
+            inVoice={inVoice}
+            isMuted={isMuted}
+            isDeafened={isDeafened}
+            audioInputs={audioInputs}
+            selectedMicId={selectedMicId}
+            voiceMembers={members.filter((m) => m.inVoice)}
+            selfSocketId={socket?.id}
+            mutedPeers={mutedPeers}
+            peerVolumes={peerVolumes}
+            onJoinVoice={joinVoice}
+            onLeaveVoice={leaveVoice}
+            onToggleMute={toggleMute}
+            onToggleDeafen={toggleDeafen}
+            onToggleMutePeer={toggleMutePeer}
+            onSetPeerVolume={setPeerVolume}
+            onSwitchMic={switchMicrophone}
+          />
+        </div>
+
+        {/* Bottom User Profile Bar */}
+        <div className="h-[54px] bg-[#232428] px-3 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
             <UserAvatar name={nickname} size="sm" online />
             <div className="min-w-0">
               <div className="text-xs font-semibold text-[#F2F3F5] truncate">
                 {nickname}
               </div>
               <div className="text-[10px] text-[#949BA4] truncate">
-                {inVoice ? (
-                  <span className="text-[#23A55A]">Đang trong Voice</span>
-                ) : isHost ? (
-                  "Chủ phòng (Host)"
-                ) : (
-                  "Thành viên"
-                )}
+                {isHost ? "Chủ phòng (Host)" : "Thành viên"}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-1 shrink-0">
-            <VoiceControlBar
-              inVoice={inVoice}
-              isMuted={isMuted}
-              isDeafened={isDeafened}
-              audioInputs={audioInputs}
-              selectedMicId={selectedMicId}
-              voiceMembers={members.filter((m) => m.inVoice)}
-              selfSocketId={socket?.id}
-              mutedPeers={mutedPeers}
-              onJoinVoice={joinVoice}
-              onLeaveVoice={leaveVoice}
-              onToggleMute={toggleMute}
-              onToggleDeafen={toggleDeafen}
-              onToggleMutePeer={toggleMutePeer}
-              onSwitchMic={switchMicrophone}
-            />
-            <button
-              type="button"
-              onClick={() => navigate("/")}
-              className="p-1.5 rounded hover:bg-[#DA373C]/20 text-[#B5BAC1] hover:text-[#FA777C] transition cursor-pointer"
-              title="Rời phòng"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="p-1.5 rounded hover:bg-[#DA373C]/20 text-[#B5BAC1] hover:text-[#FA777C] transition cursor-pointer shrink-0"
+            title="Rời phòng"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
         </div>
       </aside>
 

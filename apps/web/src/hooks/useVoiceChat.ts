@@ -18,6 +18,7 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
   const [isMuted, setIsMuted] = useState(false);
   const [isDeafened, setIsDeafened] = useState(false);
   const [mutedPeers, setMutedPeers] = useState<Record<string, boolean>>({});
+  const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>({});
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
   const [selectedMicId, setSelectedMicId] = useState<string>("");
   const [voiceError, setVoiceError] = useState<string | null>(null);
@@ -29,6 +30,8 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
   isDeafenedRef.current = isDeafened;
   const mutedPeersRef = useRef<Record<string, boolean>>({});
   mutedPeersRef.current = mutedPeers;
+  const peerVolumesRef = useRef<Record<string, number>>({});
+  peerVolumesRef.current = peerVolumes;
 
   const refreshDevices = useCallback(async () => {
     try {
@@ -44,6 +47,8 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
     for (const [peerId, audio] of audioElsRef.current.entries()) {
       audio.muted =
         isDeafenedRef.current || Boolean(mutedPeersRef.current[peerId]);
+      const vol = peerVolumesRef.current[peerId] ?? 100;
+      audio.volume = Math.max(0, Math.min(1, vol / 100));
     }
   }, []);
 
@@ -100,6 +105,8 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
         audio.srcObject = stream;
         audio.muted =
           isDeafenedRef.current || Boolean(mutedPeersRef.current[peerId]);
+        const vol = peerVolumesRef.current[peerId] ?? 100;
+        audio.volume = Math.max(0, Math.min(1, vol / 100));
         audio.play().catch(() => {
           // Ignore autoplay restriction
         });
@@ -234,6 +241,32 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
     [syncAudioMuteStates]
   );
 
+  const setPeerVolume = useCallback(
+    (peerId: string, volume: number) => {
+      const clamped = Math.max(0, Math.min(100, volume));
+      const nextVols = { ...peerVolumesRef.current, [peerId]: clamped };
+      peerVolumesRef.current = nextVols;
+      setPeerVolumes(nextVols);
+
+      // If user drags volume > 0 while muted, auto-unmute locally
+      if (clamped > 0 && mutedPeersRef.current[peerId]) {
+        const nextMuted = { ...mutedPeersRef.current, [peerId]: false };
+        mutedPeersRef.current = nextMuted;
+        setMutedPeers(nextMuted);
+      }
+
+      const audio = audioElsRef.current.get(peerId);
+      if (audio) {
+        audio.volume = clamped / 100;
+        audio.muted =
+          isDeafenedRef.current ||
+          clamped === 0 ||
+          Boolean(mutedPeersRef.current[peerId]);
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     if (!socket) return;
 
@@ -311,6 +344,7 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
     isMuted,
     isDeafened,
     mutedPeers,
+    peerVolumes,
     audioInputs,
     selectedMicId,
     voiceError,
@@ -319,6 +353,7 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
     toggleMute,
     toggleDeafen,
     toggleMutePeer,
+    setPeerVolume,
     switchMicrophone,
   };
 }
