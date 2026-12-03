@@ -306,13 +306,23 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         {videoState.videoType === "youtube" ? (
           <div ref={ytContainerRef} className="w-full h-full" />
         ) : videoState.videoType === "bilibili" ? (
-          <iframe
-            src={videoState.videoIdOrSrc}
-            className="w-full h-full border-0"
-            allowFullScreen
-            sandbox="allow-top-navigation allow-same-origin allow-forms allow-scripts allow-popups"
-            title="Bilibili Player"
-          />
+          <>
+            <iframe
+              src={videoState.videoIdOrSrc}
+              className="w-full h-full border-0"
+              allowFullScreen
+              sandbox="allow-top-navigation allow-same-origin allow-forms allow-scripts allow-popups"
+              title="Bilibili Player"
+            />
+            <a
+              href={videoState.videoUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-black/75 hover:bg-black text-[11px] text-[#00A8FC] border border-white/10 backdrop-blur-sm transition"
+            >
+              Mở tab Bilibili ↗
+            </a>
+          </>
         ) : (
           <video
             ref={html5Ref}

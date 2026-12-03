@@ -41,6 +41,7 @@ export function useWatchParty({
   const totalDriftRef = useRef(0);
 
   const [connected, setConnected] = useState(false);
+  const [socketInstance, setSocketInstance] = useState<Socket | null>(null);
   const [passwordRequired, setPasswordRequired] = useState(false);
   const [passwordError, setPasswordError] = useState("");
   const [roomTitle, setRoomTitle] = useState(roomName || `Phòng #${roomId}`);
@@ -92,6 +93,7 @@ export function useWatchParty({
       transports: ["websocket", "polling"],
     });
     socketRef.current = socket;
+    setSocketInstance(socket);
 
     socket.on("connect", () => {
       setConnected(true);
@@ -229,6 +231,7 @@ export function useWatchParty({
     return () => {
       socket.disconnect();
       socketRef.current = null;
+      setSocketInstance(null);
     };
   }, [
     roomId,
@@ -297,6 +300,27 @@ export function useWatchParty({
             videoUrl: trimmed,
             videoType: "youtube",
             videoIdOrSrc: ytMatch[1],
+            currentTime: 0,
+            isPlaying: true,
+            updatedAt: Date.now(),
+          };
+        }
+
+        if (/bilibili\.tv/i.test(trimmed)) {
+          const langMatch = trimmed.match(/bilibili\.tv\/([a-z]{2})\//i);
+          const lang = langMatch ? langMatch[1] : "vi";
+          const videoMatch = trimmed.match(/\/video\/(\d+)/i);
+          const playEpMatch = trimmed.match(/\/play\/\d+\/(\d+)/i);
+          const embedMatch = trimmed.match(/\/embed\/(\d+)/i);
+          const id = videoMatch?.[1] || playEpMatch?.[1] || embedMatch?.[1];
+          const embedUrl = id
+            ? `https://www.bilibili.tv/${lang}/embed/${id}`
+            : trimmed;
+          return {
+            ...prev,
+            videoUrl: trimmed,
+            videoType: "bilibili",
+            videoIdOrSrc: embedUrl,
             currentTime: 0,
             isPlaying: true,
             updatedAt: Date.now(),
@@ -408,6 +432,7 @@ export function useWatchParty({
   );
 
   return {
+    socket: socketInstance,
     connected,
     passwordRequired,
     passwordError,

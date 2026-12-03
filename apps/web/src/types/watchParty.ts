@@ -15,6 +15,8 @@ export interface RoomMember {
   socketId: string;
   nickname: string;
   isHost: boolean;
+  inVoice?: boolean;
+  isMuted?: boolean;
   joinedAt: number;
 }
 

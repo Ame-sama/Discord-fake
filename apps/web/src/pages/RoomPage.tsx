@@ -22,6 +22,12 @@ import {
   Hash,
   Home,
   PanelLeft,
+  Mic,
+  MicOff,
+  Headphones,
+  HeadphoneOff,
+  Volume2,
+  PhoneOff,
 } from "lucide-react";
 import {
   VideoPlayer,
@@ -30,6 +36,7 @@ import {
 import { FloatingReactions } from "../components/FloatingReactions";
 import { UserAvatar } from "../components/UserAvatar";
 import { useWatchParty } from "../hooks/useWatchParty";
+import { useVoiceChat } from "../hooks/useVoiceChat";
 import { apiUrl } from "../lib/api";
 import type { ChatMessage } from "../types/watchParty";
 
@@ -74,6 +81,7 @@ export default function RoomPage() {
   const isTypingLocalRef = useRef(false);
 
   const {
+    socket,
     connected,
     passwordRequired,
     passwordError,
@@ -104,6 +112,17 @@ export default function RoomPage() {
     initialPassword: state.password,
     playerRef,
   });
+
+  const {
+    inVoice,
+    isMuted,
+    isDeafened,
+    voiceError,
+    joinVoice,
+    leaveVoice,
+    toggleMute,
+    toggleDeafen,
+  } = useVoiceChat(socket, roomId);
 
   const [copied, setCopied] = useState(false);
   const [videoInput, setVideoInput] = useState("");
@@ -290,6 +309,50 @@ export default function RoomPage() {
             </button>
           </div>
 
+          {/* Voice Channel (Discord Style) */}
+          <div className="space-y-1">
+            <div className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#949BA4]">
+              Kênh thoại
+            </div>
+            <button
+              type="button"
+              onClick={inVoice ? leaveVoice : joinVoice}
+              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded text-sm font-medium transition cursor-pointer ${
+                inVoice
+                  ? "bg-[#23A55A]/20 text-[#6CE09A]"
+                  : "text-[#949BA4] hover:text-[#DBDEE1] hover:bg-[#35373C]"
+              }`}
+            >
+              <span className="flex items-center gap-2 truncate">
+                <Volume2 className="w-4 h-4 shrink-0" />
+                <span className="truncate">Phòng thoại chung</span>
+              </span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/25 shrink-0">
+                {inVoice ? "Rời" : "Vào"}
+              </span>
+            </button>
+
+            {/* Voice Participants */}
+            {members
+              .filter((m) => m.inVoice)
+              .map((m) => (
+                <div
+                  key={`voice-${m.socketId}`}
+                  className="flex items-center justify-between pl-6 pr-2 py-1 text-xs text-[#DBDEE1]"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <UserAvatar name={m.nickname} size="sm" online />
+                    <span className="truncate">{m.nickname}</span>
+                  </div>
+                  {m.isMuted ? (
+                    <MicOff className="w-3.5 h-3.5 text-[#FA777C] shrink-0" />
+                  ) : (
+                    <Mic className="w-3.5 h-3.5 text-[#23A55A] shrink-0" />
+                  )}
+                </div>
+              ))}
+          </div>
+
           {/* Sync & Control */}
           <div className="space-y-1.5">
             <div className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#949BA4]">
@@ -415,27 +478,80 @@ export default function RoomPage() {
           </div>
         </div>
 
-        {/* Bottom User Profile Bar */}
-        <div className="h-[54px] bg-[#232428] px-2.5 flex items-center justify-between gap-2 shrink-0">
+        {/* Bottom User Profile Bar + Discord Voice Controls */}
+        <div className="h-[54px] bg-[#232428] px-2.5 flex items-center justify-between gap-1 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <UserAvatar name={nickname} size="sm" online />
             <div className="min-w-0">
               <div className="text-xs font-semibold text-[#F2F3F5] truncate">
                 {nickname}
               </div>
-              <div className="text-[10px] text-[#949BA4]">
-                {isHost ? "Chủ phòng (Host)" : "Thành viên"}
+              <div className="text-[10px] text-[#949BA4] truncate">
+                {inVoice ? (
+                  <span className="text-[#23A55A]">Đang nói chuyện</span>
+                ) : isHost ? (
+                  "Chủ phòng (Host)"
+                ) : (
+                  "Thành viên"
+                )}
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => navigate("/")}
-            className="p-1.5 rounded hover:bg-[#DA373C]/20 text-[#B5BAC1] hover:text-[#FA777C] transition cursor-pointer"
-            title="Rời phòng"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            {inVoice && (
+              <>
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  className={`p-1.5 rounded transition cursor-pointer ${
+                    isMuted
+                      ? "bg-[#DA373C]/20 text-[#FA777C]"
+                      : "hover:bg-[#35373C] text-[#B5BAC1] hover:text-white"
+                  }`}
+                  title={isMuted ? "Bật micro" : "Tắt micro"}
+                >
+                  {isMuted ? (
+                    <MicOff className="w-4 h-4" />
+                  ) : (
+                    <Mic className="w-4 h-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleDeafen}
+                  className={`p-1.5 rounded transition cursor-pointer ${
+                    isDeafened
+                      ? "bg-[#DA373C]/20 text-[#FA777C]"
+                      : "hover:bg-[#35373C] text-[#B5BAC1] hover:text-white"
+                  }`}
+                  title={isDeafened ? "Bật loa" : "Tắt loa"}
+                >
+                  {isDeafened ? (
+                    <HeadphoneOff className="w-4 h-4" />
+                  ) : (
+                    <Headphones className="w-4 h-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={leaveVoice}
+                  className="p-1.5 rounded hover:bg-[#DA373C]/20 text-[#FA777C] transition cursor-pointer"
+                  title="Ngắt kết nối thoại"
+                >
+                  <PhoneOff className="w-4 h-4" />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate("/")}
+              className="p-1.5 rounded hover:bg-[#DA373C]/20 text-[#B5BAC1] hover:text-[#FA777C] transition cursor-pointer"
+              title="Rời phòng"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -506,6 +622,44 @@ export default function RoomPage() {
 
             <button
               type="button"
+              onClick={inVoice ? toggleMute : joinVoice}
+              className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                inVoice
+                  ? isMuted
+                    ? "bg-[#DA373C]/20 text-[#FA777C] border border-[#DA373C]/30"
+                    : "bg-[#23A55A]/20 text-[#6CE09A] border border-[#23A55A]/30"
+                  : "bg-[#2B2D31] hover:bg-[#383A40] text-[#DBDEE1]"
+              }`}
+              title={
+                inVoice
+                  ? isMuted
+                    ? "Nhấn để bật Mic"
+                    : "Đang bật Mic (Nhấn để tắt)"
+                  : "Tham gia nói chuyện trong phòng"
+              }
+            >
+              {inVoice ? (
+                isMuted ? (
+                  <>
+                    <MicOff className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Đang tắt Mic</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Đang nói</span>
+                  </>
+                )
+              ) : (
+                <>
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Vào Voice</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() =>
                 setRightPanel((p) => (p === "chat" ? "ai" : "chat"))
               }
@@ -539,9 +693,13 @@ export default function RoomPage() {
         </header>
 
         {/* Toast Notice */}
-        {notice && (
-          <div className="bg-[#5865F2] text-white text-xs text-center py-1.5 px-4 font-medium shrink-0">
-            {notice}
+        {(notice || voiceError) && (
+          <div
+            className={`${
+              voiceError ? "bg-[#DA373C]" : "bg-[#5865F2]"
+            } text-white text-xs text-center py-1.5 px-4 font-medium shrink-0`}
+          >
+            {voiceError || notice}
           </div>
         )}
 

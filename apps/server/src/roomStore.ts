@@ -15,6 +15,8 @@ export interface RoomMember {
   socketId: string;
   nickname: string;
   isHost: boolean;
+  inVoice?: boolean;
+  isMuted?: boolean;
   joinedAt: number;
 }
 
@@ -60,7 +62,28 @@ export function parseVideoUrl(url: string): {
     return { videoType: "youtube", videoIdOrSrc: ytMatch[1] };
   }
 
-  // Bilibili: https://www.bilibili.com/video/BV1xx411c7mD/?p=2 or av123456 or player.bilibili.com
+  // Bilibili.tv (International / VN): https://www.bilibili.tv/vi/video/2049708045 or /vi/play/123/456
+  if (/bilibili\.tv/i.test(trimmed)) {
+    const langMatch = trimmed.match(/bilibili\.tv\/([a-z]{2})\//i);
+    const lang = langMatch ? langMatch[1] : "vi";
+    const videoMatch = trimmed.match(/\/video\/(\d+)/i);
+    const playEpMatch = trimmed.match(/\/play\/\d+\/(\d+)/i);
+    const embedMatch = trimmed.match(/\/embed\/(\d+)/i);
+
+    const id = videoMatch?.[1] || playEpMatch?.[1] || embedMatch?.[1];
+    if (id) {
+      return {
+        videoType: "bilibili",
+        videoIdOrSrc: `https://www.bilibili.tv/${lang}/embed/${id}`,
+      };
+    }
+    return {
+      videoType: "bilibili",
+      videoIdOrSrc: trimmed,
+    };
+  }
+
+  // Bilibili.com (CN): https://www.bilibili.com/video/BV1xx411c7mD/?p=2
   if (/bilibili\.com/i.test(trimmed)) {
     const bvMatch = trimmed.match(/(BV[a-zA-Z0-9]+)/);
     const avMatch = trimmed.match(/\/video\/av(\d+)/i);
