@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { X, LogIn, UserPlus } from "lucide-react";
+import { X } from "lucide-react";
 import { apiUrl } from "../lib/api";
 
 export interface AuthUser {
@@ -62,101 +62,66 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-[#131726] border border-white/10 rounded-2xl p-6 shadow-2xl space-y-5">
-        <div className="flex items-center justify-between">
-          <h3 className="text-lg font-bold text-white flex items-center gap-2">
-            {mode === "login" ? (
-              <>
-                <LogIn className="w-5 h-5 text-indigo-400" />
-                Đăng nhập tài khoản
-              </>
-            ) : (
-              <>
-                <UserPlus className="w-5 h-5 text-violet-400" />
-                Đăng ký tài khoản mới
-              </>
-            )}
-          </h3>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-white cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+      <div className="w-full max-w-[440px] bg-[#313338] rounded-lg p-6 shadow-2xl space-y-5 relative">
+        <button
+          onClick={onClose}
+          className="absolute top-4 right-4 p-1.5 rounded text-[#B5BAC1] hover:text-[#F2F3F5] hover:bg-[#3F4147] transition cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
 
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0b0d14]">
-          <button
-            type="button"
-            onClick={() => {
-              setMode("login");
-              setError("");
-            }}
-            className={`py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
-              mode === "login"
-                ? "bg-indigo-600 text-white"
-                : "text-slate-400 hover:text-white"
-            }`}
-          >
-            Đăng nhập
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode("register");
-              setError("");
-            }}
-            className={`py-2 rounded-lg text-xs font-medium transition cursor-pointer ${
-              mode === "register"
-                ? "bg-violet-600 text-white"
-                : "text-slate-400 hover:text-white"
-            }`}
-          >
-            Đăng ký
-          </button>
+        <div className="text-center space-y-1">
+          <h3 className="text-xl font-bold text-[#F2F3F5]">
+            {mode === "login" ? "Chào mừng trở lại!" : "Tạo tài khoản CineSync"}
+          </h3>
+          <p className="text-sm text-[#B5BAC1]">
+            {mode === "login"
+              ? "Rất vui được gặp lại bạn trong phòng xem!"
+              : "Đăng ký để lưu lịch sử và giữ tên hiển thị riêng."}
+          </p>
         </div>
 
         {error && (
-          <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-300">
+          <div className="p-2.5 rounded bg-[#DA373C]/15 border border-[#DA373C]/40 text-xs text-[#FA777C]">
             {error}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">
-              Tên đăng nhập (Username)
+            <label className="block text-[11px] font-bold uppercase tracking-wide text-[#B5BAC1] mb-1.5">
+              Tên đăng nhập <span className="text-[#FA777C]">*</span>
             </label>
             <input
               type="text"
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="VD: minhquan"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0b0d14] border border-white/10 text-sm text-white focus:outline-none focus:border-indigo-500"
+              placeholder="minhquan"
+              className="w-full px-3 py-2.5 rounded bg-[#1E1F22] text-sm text-[#DBDEE1] placeholder:text-[#6D6F78] focus:outline-none focus:ring-2 focus:ring-[#5865F2]"
             />
           </div>
 
           {mode === "register" && (
             <div>
-              <label className="block text-xs text-slate-400 mb-1">
-                Tên hiển thị (Display Name)
+              <label className="block text-[11px] font-bold uppercase tracking-wide text-[#B5BAC1] mb-1.5">
+                Tên hiển thị <span className="text-[#FA777C]">*</span>
               </label>
               <input
                 type="text"
                 required
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="VD: Minh Quân"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#0b0d14] border border-white/10 text-sm text-white focus:outline-none focus:border-violet-500"
+                placeholder="Minh Quân"
+                className="w-full px-3 py-2.5 rounded bg-[#1E1F22] text-sm text-[#DBDEE1] placeholder:text-[#6D6F78] focus:outline-none focus:ring-2 focus:ring-[#5865F2]"
               />
             </div>
           )}
 
           <div>
-            <label className="block text-xs text-slate-400 mb-1">
-              Mật khẩu
+            <label className="block text-[11px] font-bold uppercase tracking-wide text-[#B5BAC1] mb-1.5">
+              Mật khẩu <span className="text-[#FA777C]">*</span>
             </label>
             <input
               type="password"
@@ -164,22 +129,54 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0b0d14] border border-white/10 text-sm text-white focus:outline-none focus:border-indigo-500"
+              className="w-full px-3 py-2.5 rounded bg-[#1E1F22] text-sm text-[#DBDEE1] placeholder:text-[#6D6F78] focus:outline-none focus:ring-2 focus:ring-[#5865F2]"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-semibold transition cursor-pointer"
+            className="w-full py-2.5 rounded bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white text-sm font-medium transition cursor-pointer"
           >
             {loading
               ? "Đang xử lý..."
               : mode === "login"
               ? "Đăng nhập"
-              : "Tạo tài khoản"}
+              : "Đăng ký"}
           </button>
         </form>
+
+        <div className="text-xs text-[#949BA4]">
+          {mode === "login" ? (
+            <>
+              Cần một tài khoản?{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("register");
+                  setError("");
+                }}
+                className="text-[#00A8FC] hover:underline font-medium cursor-pointer"
+              >
+                Đăng ký
+              </button>
+            </>
+          ) : (
+            <>
+              Đã có tài khoản?{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("login");
+                  setError("");
+                }}
+                className="text-[#00A8FC] hover:underline font-medium cursor-pointer"
+              >
+                Đăng nhập
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
-  ArrowLeft,
   Check,
   Copy,
   Link2,
-  MessageSquare,
   Send,
   Sparkles,
   Users,
@@ -19,12 +17,18 @@ import {
   X,
   Clock,
   BarChart3,
+  Tv,
+  LogOut,
+  Hash,
+  Home,
+  PanelLeft,
 } from "lucide-react";
 import {
   VideoPlayer,
   type VideoPlayerHandle,
 } from "../components/VideoPlayer";
 import { FloatingReactions } from "../components/FloatingReactions";
+import { UserAvatar } from "../components/UserAvatar";
 import { useWatchParty } from "../hooks/useWatchParty";
 import { apiUrl } from "../lib/api";
 import type { ChatMessage } from "../types/watchParty";
@@ -102,7 +106,8 @@ export default function RoomPage() {
 
   const [copied, setCopied] = useState(false);
   const [videoInput, setVideoInput] = useState("");
-  const [activeTab, setActiveTab] = useState<"chat" | "members" | "ai">("chat");
+  const [rightPanel, setRightPanel] = useState<"chat" | "ai">("chat");
+  const [showSidebar, setShowSidebar] = useState(false);
   const [messageInput, setMessageInput] = useState("");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [roomPasswordInput, setRoomPasswordInput] = useState("");
@@ -129,10 +134,10 @@ export default function RoomPage() {
   };
 
   useEffect(() => {
-    if (activeTab === "chat") {
+    if (rightPanel === "chat") {
       chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages, activeTab]);
+  }, [messages, rightPanel]);
 
   const handleCopyInvite = () => {
     navigator.clipboard.writeText(window.location.href);
@@ -193,487 +198,681 @@ export default function RoomPage() {
     sendSyncAction("seek", sec, playerRef.current?.getPlaybackRate());
   };
 
+  const hosts = members.filter((m) => m.isHost);
+  const guests = members.filter((m) => !m.isHost);
+
   return (
-    <div className="h-screen bg-[#0b0d14] text-slate-100 flex flex-col overflow-hidden">
-      {/* Top Bar */}
-      <header className="h-14 border-b border-white/10 bg-[#0f121d] px-4 flex items-center justify-between shrink-0 gap-2">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            onClick={() => navigate("/")}
-            className="p-2 rounded-lg hover:bg-white/10 text-slate-300 transition cursor-pointer"
-            title="Rời phòng"
+    <div className="h-screen bg-[#313338] text-[#DBDEE1] flex overflow-hidden">
+      {/* 1. Discord Server Rail (Desktop) */}
+      <nav className="hidden sm:flex w-[68px] bg-[#1E1F22] flex-col items-center py-3 gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={() => navigate("/")}
+          className="w-12 h-12 rounded-full hover:rounded-[16px] bg-[#313338] hover:bg-[#5865F2] text-[#DBDEE1] hover:text-white flex items-center justify-center transition-all cursor-pointer"
+          title="Về trang chủ"
+        >
+          <Home className="w-5 h-5" />
+        </button>
+
+        <div className="w-8 h-[2px] bg-[#35363C] rounded-full my-1" />
+
+        {/* Current Active Room */}
+        <div className="relative flex items-center justify-center w-full">
+          <span className="absolute left-0 w-1 h-10 bg-white rounded-r-full" />
+          <div
+            className="w-12 h-12 rounded-[16px] bg-[#5865F2] text-white font-bold text-sm flex items-center justify-center shadow-md select-none"
+            title={roomTitle}
           >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="font-semibold text-sm sm:text-base text-white truncate">
-                {roomTitle}
-              </h1>
-              <span className="text-xs font-mono px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/25 shrink-0">
-                #{roomId}
-              </span>
-              {isHost && (
-                <span className="hidden sm:inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/25">
-                  <Crown className="w-3 h-3" />
-                  Host
-                </span>
-              )}
-            </div>
+            {roomTitle.slice(0, 2).toUpperCase()}
           </div>
         </div>
+      </nav>
 
-        <div className="flex items-center gap-2">
-          <span
-            className={`hidden md:inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border ${
-              connected
-                ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                : "bg-rose-500/10 text-rose-400 border-rose-500/20"
-            }`}
-            title={`Độ lệch đồng bộ gần nhất: ${metrics.lastDriftMs}ms | Trung bình: ${metrics.avgDriftMs}ms (${metrics.syncCount} lần)`}
-          >
-            <Activity className="w-3.5 h-3.5" />
-            {connected
-              ? `Live • Drift ${metrics.lastDriftMs}ms`
-              : "Đang kết nối..."}
-          </span>
-
-          {isHost && (
-            <button
-              onClick={toggleControlMode}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-200 transition cursor-pointer"
-              title="Chuyển quyền điều khiển video"
-            >
-              {controlMode === "host-only" ? (
-                <>
-                  <Lock className="w-3.5 h-3.5 text-amber-400" />
-                  Chỉ Host
-                </>
-              ) : (
-                <>
-                  <Unlock className="w-3.5 h-3.5 text-emerald-400" />
-                  Mọi người
-                </>
-              )}
-            </button>
-          )}
-
+      {/* 2. Discord Channel & Member Sidebar */}
+      <aside
+        className={`${
+          showSidebar ? "fixed inset-y-0 left-0 z-40 flex" : "hidden"
+        } lg:static lg:flex w-60 bg-[#2B2D31] flex-col shrink-0 border-r border-[#1F2023]`}
+      >
+        {/* Room Header */}
+        <div className="h-12 px-4 border-b border-[#1F2023] flex items-center justify-between gap-2 shrink-0">
+          <div className="min-w-0">
+            <h1 className="font-bold text-[15px] text-[#F2F3F5] truncate">
+              {roomTitle}
+            </h1>
+          </div>
           <button
-            onClick={requestResync}
-            className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-200 flex items-center gap-1.5 transition cursor-pointer"
-            title="Đồng bộ lại thời gian video với phòng"
+            type="button"
+            onClick={() => setShowSidebar(false)}
+            className="lg:hidden p-1 text-[#949BA4] hover:text-white cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Đồng bộ</span>
-          </button>
-
-          <button
-            onClick={handleCopyInvite}
-            className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
-          >
-            {copied ? (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                Đã sao chép
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5" />
-                Mời bạn bè
-              </>
-            )}
+            <X className="w-4 h-4" />
           </button>
         </div>
-      </header>
 
-      {/* Toast Notice */}
-      {notice && (
-        <div className="bg-indigo-600/90 text-white text-xs text-center py-1.5 px-4 font-medium shrink-0">
-          {notice}
-        </div>
-      )}
-
-      {/* Room Password Prompt */}
-      {passwordRequired && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (roomPasswordInput.trim()) {
-                submitRoomPassword(roomPasswordInput.trim());
-              }
-            }}
-            className="w-full max-w-sm bg-[#131726] border border-white/10 rounded-2xl p-6 shadow-2xl space-y-4"
-          >
-            <div className="flex items-center gap-2 text-white font-bold">
-              <Lock className="w-5 h-5 text-amber-400" />
-              Phòng yêu cầu mật khẩu
+        {/* Channels & Controls */}
+        <div className="flex-1 overflow-y-auto p-2 space-y-5">
+          {/* Channels */}
+          <div className="space-y-0.5">
+            <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[#949BA4]">
+              Kênh trong phòng
             </div>
-            <p className="text-xs text-slate-400">
-              Vui lòng nhập mật khẩu để tham gia phòng{" "}
-              <span className="text-indigo-300 font-mono">#{roomId}</span>.
-            </p>
-            {passwordError && (
-              <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/25 text-xs text-rose-300">
-                {passwordError}
+            <button
+              type="button"
+              onClick={() => {
+                setRightPanel("chat");
+                setShowSidebar(false);
+              }}
+              className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-sm font-medium transition cursor-pointer ${
+                rightPanel === "chat"
+                  ? "bg-[#404249] text-[#F2F3F5]"
+                  : "text-[#949BA4] hover:text-[#DBDEE1] hover:bg-[#35373C]"
+              }`}
+            >
+              <Hash className="w-4 h-4 text-[#80848E]" />
+              xem-chung-chat
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRightPanel("ai");
+                setShowSidebar(false);
+              }}
+              className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded text-sm font-medium transition cursor-pointer ${
+                rightPanel === "ai"
+                  ? "bg-[#404249] text-[#F2F3F5]"
+                  : "text-[#949BA4] hover:text-[#DBDEE1] hover:bg-[#35373C]"
+              }`}
+            >
+              <Sparkles className="w-4 h-4 text-[#949CF7]" />
+              ai-tom-tat
+            </button>
+          </div>
+
+          {/* Sync & Control */}
+          <div className="space-y-1.5">
+            <div className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#949BA4]">
+              Đồng bộ & Quyền
+            </div>
+
+            <div className="mx-1 p-2.5 rounded-lg bg-[#232428] space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-[#949BA4]">Trạng thái</span>
+                <span
+                  className={`font-medium flex items-center gap-1 ${
+                    connected ? "text-[#23A55A]" : "text-[#FA777C]"
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      connected ? "bg-[#23A55A]" : "bg-[#FA777C]"
+                    }`}
+                  />
+                  {connected ? "Trực tuyến" : "Đang nối..."}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-[#949BA4]">Sync Drift</span>
+                <span className="font-mono text-[#DBDEE1]">
+                  {metrics.lastDriftMs} ms
+                </span>
+              </div>
+
+              <div className="pt-1 flex flex-col gap-1.5">
+                {isHost && (
+                  <button
+                    type="button"
+                    onClick={toggleControlMode}
+                    className="w-full py-1.5 px-2 rounded bg-[#313338] hover:bg-[#3F4147] text-[#DBDEE1] flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    {controlMode === "host-only" ? (
+                      <>
+                        <Lock className="w-3.5 h-3.5 text-[#F0B232]" />
+                        Chỉ Host điều khiển
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="w-3.5 h-3.5 text-[#23A55A]" />
+                        Mọi người điều khiển
+                      </>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={requestResync}
+                  className="w-full py-1.5 px-2 rounded bg-[#5865F2]/20 hover:bg-[#5865F2]/30 text-[#949CF7] flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Đồng bộ lại video
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Member List (Grouped Discord Style) */}
+          <div className="space-y-3">
+            {hosts.length > 0 && (
+              <div className="space-y-1">
+                <div className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#949BA4]">
+                  Chủ phòng — {hosts.length}
+                </div>
+                {hosts.map((m) => (
+                  <div
+                    key={m.socketId}
+                    className="flex items-center justify-between px-2 py-1.5 rounded hover:bg-[#35373C] transition"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <UserAvatar name={m.nickname} size="sm" online />
+                      <span className="text-sm font-medium text-[#F2F3F5] truncate">
+                        {m.nickname}
+                        {m.nickname === nickname ? " (Bạn)" : ""}
+                      </span>
+                    </div>
+                    <Crown className="w-3.5 h-3.5 text-[#F0B232] shrink-0" />
+                  </div>
+                ))}
               </div>
             )}
-            <input
-              type="password"
-              autoFocus
-              value={roomPasswordInput}
-              onChange={(e) => setRoomPasswordInput(e.target.value)}
-              placeholder="Nhập mật khẩu phòng..."
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#0b0d14] border border-white/10 text-sm text-white focus:outline-none focus:border-indigo-500"
-            />
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => navigate("/")}
-                className="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-slate-200 cursor-pointer"
-              >
-                Quay lại
-              </button>
-              <button
-                type="submit"
-                className="flex-1 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white cursor-pointer"
-              >
-                Vào phòng
-              </button>
+
+            <div className="space-y-1">
+              <div className="px-2 text-[11px] font-bold uppercase tracking-wider text-[#949BA4]">
+                Thành viên — {guests.length}
+              </div>
+              {guests.length === 0 ? (
+                <p className="px-2 text-xs text-[#6D6F78]">
+                  Chưa có khách nào vào
+                </p>
+              ) : (
+                guests.map((m) => (
+                  <div
+                    key={m.socketId}
+                    className="flex items-center gap-2.5 px-2 py-1.5 rounded hover:bg-[#35373C] transition"
+                  >
+                    <UserAvatar name={m.nickname} size="sm" online />
+                    <span className="text-sm text-[#B5BAC1] truncate">
+                      {m.nickname}
+                      {m.nickname === nickname ? " (Bạn)" : ""}
+                    </span>
+                  </div>
+                ))
+              )}
             </div>
-          </form>
+          </div>
         </div>
-      )}
 
-      {/* Main Workspace */}
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
-        {/* Video Area */}
-        <section className="flex-1 flex flex-col bg-[#080a10] p-3 sm:p-4 gap-3 overflow-y-auto">
-          <form onSubmit={handleLoadVideo} className="flex gap-2">
-            <div className="relative flex-1">
-              <Link2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={videoInput}
-                onChange={(e) => setVideoInput(e.target.value)}
-                disabled={!canControl}
-                placeholder={
-                  canControl
-                    ? "Dán link YouTube hoặc link .mp4 để đổi video cho cả phòng..."
-                    : "Chỉ Host mới có quyền đổi video..."
-                }
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#131726] border border-white/10 text-xs sm:text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 disabled:opacity-50"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={!canControl}
-              className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 disabled:opacity-50 text-xs sm:text-sm font-medium text-white flex items-center gap-1.5 transition cursor-pointer shrink-0"
-            >
-              <Video className="w-4 h-4 text-indigo-400" />
-              Phát video
-            </button>
-          </form>
-
-          {/* Synced Player + Floating Emoji Reactions */}
-          <div className="relative">
-            <VideoPlayer
-              ref={playerRef}
-              videoState={videoState}
-              canControl={canControl}
-              onLocalAction={sendSyncAction}
-            />
-            <FloatingReactions reactions={floatingReactions} />
-          </div>
-
-          {/* Emoji Reactions & Sync Metrics */}
-          <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#131726] border border-white/10">
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400 mr-1">Cảm xúc:</span>
-              {["🔥", "😂", "❤️", "👏", "😮", "🎉"].map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  onClick={() => sendReaction(emoji)}
-                  className="w-8 h-8 rounded-lg bg-white/5 hover:bg-white/15 flex items-center justify-center text-base transition cursor-pointer active:scale-90"
-                  title={`Thả ${emoji} cho cả phòng`}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-
-            <div className="text-xs text-slate-400 flex items-center gap-2">
-              <span>
-                Độ lệch TB:{" "}
-                <strong className="text-emerald-400">
-                  {metrics.avgDriftMs}ms
-                </strong>
-              </span>
+        {/* Bottom User Profile Bar */}
+        <div className="h-[54px] bg-[#232428] px-2.5 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <UserAvatar name={nickname} size="sm" online />
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[#F2F3F5] truncate">
+                {nickname}
+              </div>
+              <div className="text-[10px] text-[#949BA4]">
+                {isHost ? "Chủ phòng (Host)" : "Thành viên"}
+              </div>
             </div>
           </div>
-        </section>
+          <button
+            type="button"
+            onClick={() => navigate("/")}
+            className="p-1.5 rounded hover:bg-[#DA373C]/20 text-[#B5BAC1] hover:text-[#FA777C] transition cursor-pointer"
+            title="Rời phòng"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </aside>
 
-        {/* Right Sidebar */}
-        <aside className="w-full lg:w-96 border-t lg:border-t-0 lg:border-l border-white/10 bg-[#0f121d] flex flex-col h-[45vh] lg:h-auto shrink-0">
-          <div className="grid grid-cols-3 border-b border-white/10 p-1.5 gap-1 bg-[#0b0d14]/50">
+      {/* 3. Main Stage + Chat Area */}
+      <div className="flex-1 flex flex-col min-w-0 bg-[#313338]">
+        {/* Top Channel Header */}
+        <header className="h-12 px-3 sm:px-4 border-b border-[#1F2023] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
-              onClick={() => setActiveTab("chat")}
-              className={`py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                activeTab === "chat"
-                  ? "bg-indigo-600 text-white"
-                  : "text-slate-400 hover:text-white hover:bg-white/5"
-              }`}
+              type="button"
+              onClick={() => setShowSidebar(true)}
+              className="lg:hidden p-1.5 rounded hover:bg-[#3F4147] text-[#B5BAC1] cursor-pointer"
+              title="Mở menu phòng"
             >
-              <MessageSquare className="w-3.5 h-3.5" />
-              Thảo luận
+              <PanelLeft className="w-4 h-4" />
             </button>
+            <Tv className="w-4 h-4 text-[#80848E] shrink-0" />
+            <span className="font-semibold text-sm text-[#F2F3F5] truncate">
+              {roomTitle}
+            </span>
+            <span className="hidden sm:inline text-xs font-mono px-1.5 py-0.5 rounded bg-[#1E1F22] text-[#949BA4]">
+              #{roomId}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="hidden md:inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded bg-[#1E1F22] text-[#B5BAC1]">
+              <Activity className="w-3.5 h-3.5 text-[#23A55A]" />
+              Drift {metrics.lastDriftMs}ms
+            </span>
+
+            <span className="hidden sm:inline-flex items-center gap-1 text-xs px-2 py-1 rounded bg-[#1E1F22] text-[#B5BAC1]">
+              <Users className="w-3.5 h-3.5 text-[#949BA4]" />
+              {members.length}
+            </span>
+
             <button
-              onClick={() => setActiveTab("members")}
-              className={`py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                activeTab === "members"
-                  ? "bg-indigo-600 text-white"
-                  : "text-slate-400 hover:text-white hover:bg-white/5"
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              Thành viên ({members.length})
-            </button>
-            <button
-              onClick={() => setActiveTab("ai")}
-              className={`py-2 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                activeTab === "ai"
-                  ? "bg-violet-600 text-white"
-                  : "text-slate-400 hover:text-white hover:bg-white/5"
+              type="button"
+              onClick={() =>
+                setRightPanel((p) => (p === "chat" ? "ai" : "chat"))
+              }
+              className={`px-2.5 py-1.5 rounded text-xs font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                rightPanel === "ai"
+                  ? "bg-[#5865F2] text-white"
+                  : "bg-[#2B2D31] hover:bg-[#383A40] text-[#DBDEE1]"
               }`}
             >
               <Sparkles className="w-3.5 h-3.5" />
-              AI Trợ lý
+              <span className="hidden sm:inline">AI Tóm tắt</span>
+            </button>
+
+            <button
+              onClick={handleCopyInvite}
+              className="px-3 py-1.5 rounded bg-[#5865F2] hover:bg-[#4752C4] text-white text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
+            >
+              {copied ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  Đã chép link
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  Mời bạn
+                </>
+              )}
             </button>
           </div>
+        </header>
 
-          {activeTab === "chat" && (
-            <>
-              <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-                {messages.length === 0 && (
-                  <div className="text-center text-xs text-slate-500 py-8">
-                    Chưa có tin nhắn nào. Hãy bắt đầu cuộc trò chuyện!
-                  </div>
-                )}
+        {/* Toast Notice */}
+        {notice && (
+          <div className="bg-[#5865F2] text-white text-xs text-center py-1.5 px-4 font-medium shrink-0">
+            {notice}
+          </div>
+        )}
 
-                {messages.map((msg) =>
-                  msg.type === "system" ? (
-                    <div
-                      key={msg.id}
-                      className="text-center text-[11px] text-slate-400 py-1"
-                    >
-                      <span className="px-2.5 py-0.5 rounded-full bg-white/5">
-                        {msg.text}
-                      </span>
+        {/* Room Password Prompt */}
+        {passwordRequired && (
+          <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (roomPasswordInput.trim()) {
+                  submitRoomPassword(roomPasswordInput.trim());
+                }
+              }}
+              className="w-full max-w-sm bg-[#313338] rounded-lg p-6 shadow-2xl space-y-4"
+            >
+              <div className="flex items-center gap-2 text-[#F2F3F5] font-bold">
+                <Lock className="w-5 h-5 text-[#F0B232]" />
+                Phòng yêu cầu mật khẩu
+              </div>
+              <p className="text-xs text-[#B5BAC1]">
+                Nhập mật khẩu để vào phòng{" "}
+                <span className="text-[#949CF7] font-mono">#{roomId}</span>.
+              </p>
+              {passwordError && (
+                <div className="p-2 rounded bg-[#DA373C]/15 border border-[#DA373C]/40 text-xs text-[#FA777C]">
+                  {passwordError}
+                </div>
+              )}
+              <input
+                type="password"
+                autoFocus
+                value={roomPasswordInput}
+                onChange={(e) => setRoomPasswordInput(e.target.value)}
+                placeholder="Nhập mật khẩu phòng..."
+                className="w-full px-3 py-2.5 rounded bg-[#1E1F22] text-sm text-[#DBDEE1] focus:outline-none focus:ring-2 focus:ring-[#5865F2]"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigate("/")}
+                  className="flex-1 py-2 rounded bg-[#4E5058] hover:bg-[#6D6F78] text-xs font-medium text-white cursor-pointer"
+                >
+                  Quay lại
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2 rounded bg-[#5865F2] hover:bg-[#4752C4] text-xs font-semibold text-white cursor-pointer"
+                >
+                  Vào phòng
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Workspace Split: Video Stage + Discord Chat */}
+        <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
+          {/* Video Stage */}
+          <section className="flex-1 flex flex-col bg-[#111214] p-3 sm:p-4 gap-3 overflow-y-auto">
+            {/* Video URL Bar */}
+            <form onSubmit={handleLoadVideo} className="flex gap-2">
+              <div className="relative flex-1">
+                <Link2 className="w-4 h-4 text-[#80848E] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={videoInput}
+                  onChange={(e) => setVideoInput(e.target.value)}
+                  disabled={!canControl}
+                  placeholder={
+                    canControl
+                      ? "Dán link YouTube hoặc link .mp4 để phát cho cả phòng..."
+                      : "Chỉ Host mới có quyền đổi video..."
+                  }
+                  className="w-full pl-9 pr-3 py-2 rounded-lg bg-[#1E1F22] border border-[#2B2D31] text-xs sm:text-sm text-[#DBDEE1] placeholder:text-[#6D6F78] focus:outline-none focus:border-[#5865F2] disabled:opacity-50"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={!canControl}
+                className="px-4 py-2 rounded-lg bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-xs sm:text-sm font-medium text-white flex items-center gap-1.5 transition cursor-pointer shrink-0"
+              >
+                <Video className="w-4 h-4" />
+                Phát
+              </button>
+            </form>
+
+            {/* Synced Player + Floating Reactions */}
+            <div className="relative">
+              <VideoPlayer
+                ref={playerRef}
+                videoState={videoState}
+                canControl={canControl}
+                onLocalAction={sendSyncAction}
+              />
+              <FloatingReactions reactions={floatingReactions} />
+            </div>
+
+            {/* Bottom Reaction Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-lg bg-[#1E1F22] border border-[#2B2D31]">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs text-[#949BA4] mr-1">Cảm xúc:</span>
+                {["🔥", "😂", "❤️", "👏", "😮", "🎉"].map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => sendReaction(emoji)}
+                    className="w-8 h-8 rounded-md bg-[#2B2D31] hover:bg-[#383A40] flex items-center justify-center text-base transition cursor-pointer active:scale-90"
+                    title={`Thả ${emoji}`}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+
+              <div className="text-xs text-[#949BA4] flex items-center gap-2">
+                <span>
+                  Độ lệch TB:{" "}
+                  <strong className="text-[#23A55A]">
+                    {metrics.avgDriftMs}ms
+                  </strong>
+                </span>
+              </div>
+            </div>
+          </section>
+
+          {/* Right Panel: Authentic Discord Chat or AI Assistant */}
+          <aside className="w-full lg:w-[380px] border-t lg:border-t-0 lg:border-l border-[#1F2023] bg-[#313338] flex flex-col h-[46vh] lg:h-auto shrink-0">
+            {rightPanel === "chat" ? (
+              <>
+                {/* Message Feed */}
+                <div className="flex-1 overflow-y-auto py-3 space-y-0.5">
+                  {messages.length === 0 && (
+                    <div className="px-4 py-8 text-center space-y-1">
+                      <div className="w-12 h-12 rounded-full bg-[#404249] flex items-center justify-center mx-auto mb-2">
+                        <Hash className="w-6 h-6 text-[#F2F3F5]" />
+                      </div>
+                      <div className="text-base font-bold text-[#F2F3F5]">
+                        Chào mừng đến với #{roomTitle}!
+                      </div>
+                      <p className="text-xs text-[#949BA4]">
+                        Đây là khởi đầu của cuộc thảo luận. Hãy gửi tin nhắn
+                        đầu tiên nhé!
+                      </p>
                     </div>
-                  ) : (
-                    <div
-                      key={msg.id}
-                      className="group p-2.5 rounded-xl bg-white/[0.03] border border-white/5 hover:border-white/10 space-y-1 transition"
-                    >
-                      {msg.replyTo && (
-                        <div className="text-[11px] text-slate-400 border-l-2 border-indigo-500/60 pl-2 py-0.5 bg-white/[0.02] rounded-r truncate">
-                          <span className="font-medium text-indigo-300">
-                            {msg.replyTo.sender}:{" "}
-                          </span>
-                          {msg.replyTo.text}
-                        </div>
-                      )}
+                  )}
 
-                      <div className="flex items-center justify-between text-xs gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="font-semibold text-indigo-300 truncate">
-                            {msg.sender}
-                          </span>
-                          {msg.isHost && (
-                            <Crown className="w-3 h-3 text-amber-400 shrink-0" />
-                          )}
-                          {typeof msg.videoTime === "number" && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleJumpToTimestamp(msg.videoTime!)
-                              }
-                              className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25 transition cursor-pointer"
-                              title={
-                                canControl
-                                  ? "Nhấn để tua tới thời điểm này"
-                                  : "Thời điểm video khi gửi"
-                              }
-                            >
-                              <Clock className="w-2.5 h-2.5" />
-                              {formatVideoTime(msg.videoTime)}
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => setReplyTo(msg)}
-                            className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white transition cursor-pointer"
-                            title="Trả lời"
-                          >
-                            <Reply className="w-3 h-3" />
-                          </button>
-                          <span className="text-slate-500 text-[11px]">
+                  {messages.map((msg, idx) => {
+                    if (msg.type === "system") {
+                      return (
+                        <div
+                          key={msg.id}
+                          className="px-4 py-1 text-xs text-[#949BA4] flex items-center gap-2"
+                        >
+                          <span className="text-[#23A55A]">→</span>
+                          <span>{msg.text}</span>
+                          <span className="text-[10px] text-[#6D6F78]">
                             {formatClockTime(msg.createdAt)}
                           </span>
                         </div>
+                      );
+                    }
+
+                    const prev = idx > 0 ? messages[idx - 1] : null;
+                    const isGrouped =
+                      prev &&
+                      prev.type === "user" &&
+                      prev.sender === msg.sender &&
+                      !msg.replyTo &&
+                      msg.createdAt - prev.createdAt < 180000;
+
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`group relative px-4 hover:bg-[#2E3035] transition ${
+                          isGrouped ? "py-0.5" : "pt-2.5 pb-0.5 mt-1"
+                        }`}
+                      >
+                        {/* Floating Hover Action */}
+                        <button
+                          type="button"
+                          onClick={() => setReplyTo(msg)}
+                          className="opacity-0 group-hover:opacity-100 absolute right-3 -top-2.5 px-2 py-1 rounded bg-[#2B2D31] border border-[#1F2023] shadow text-[11px] text-[#B5BAC1] hover:text-white flex items-center gap-1 transition cursor-pointer z-10"
+                          title="Trả lời tin nhắn"
+                        >
+                          <Reply className="w-3 h-3" />
+                          Trả lời
+                        </button>
+
+                        {/* Reply Spine */}
+                        {msg.replyTo && (
+                          <div className="flex items-center gap-1.5 ml-4 mb-1 text-xs text-[#949BA4]">
+                            <div className="w-5 h-2.5 border-l-2 border-t-2 border-[#4E5058] rounded-tl-md shrink-0 mt-1" />
+                            <span className="font-semibold text-[#DBDEE1] shrink-0">
+                              @{msg.replyTo.sender}
+                            </span>
+                            <span className="truncate opacity-80">
+                              {msg.replyTo.text}
+                            </span>
+                          </div>
+                        )}
+
+                        {isGrouped ? (
+                          <div className="flex items-baseline gap-3">
+                            <span className="w-9 text-[10px] text-[#6D6F78] opacity-0 group-hover:opacity-100 text-right shrink-0 select-none">
+                              {formatClockTime(msg.createdAt)}
+                            </span>
+                            <p className="text-sm text-[#DBDEE1] break-words leading-[1.375rem] flex-1">
+                              {msg.text}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="flex items-start gap-3">
+                            <UserAvatar name={msg.sender} size="md" />
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-semibold text-sm text-[#F2F3F5]">
+                                  {msg.sender}
+                                </span>
+                                {msg.isHost && (
+                                  <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-[#5865F2] text-white">
+                                    HOST
+                                  </span>
+                                )}
+                                {typeof msg.videoTime === "number" && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleJumpToTimestamp(msg.videoTime!)
+                                    }
+                                    className="inline-flex items-center gap-0.5 text-[10px] font-mono px-1.5 py-0.2 rounded bg-[#2B2D31] text-[#949CF7] hover:bg-[#5865F2]/25 transition cursor-pointer"
+                                    title={
+                                      canControl
+                                        ? "Nhấn để tua tới thời điểm này"
+                                        : "Mốc thời gian video"
+                                    }
+                                  >
+                                    <Clock className="w-2.5 h-2.5" />
+                                    {formatVideoTime(msg.videoTime)}
+                                  </button>
+                                )}
+                                <span className="text-[11px] text-[#949BA4]">
+                                  {formatClockTime(msg.createdAt)}
+                                </span>
+                              </div>
+                              <p className="text-sm text-[#DBDEE1] break-words leading-[1.375rem] mt-0.5">
+                                {msg.text}
+                              </p>
+                            </div>
+                          </div>
+                        )}
                       </div>
-
-                      <p className="text-sm text-slate-200 break-words leading-snug">
-                        {msg.text}
-                      </p>
-                    </div>
-                  )
-                )}
-                <div ref={chatEndRef} />
-              </div>
-
-              {/* Typing Indicator */}
-              {typingNicknames.length > 0 && (
-                <div className="px-3 py-1 text-[11px] text-indigo-300 italic bg-[#0b0d14]/40">
-                  {typingNicknames.join(", ")} đang nhập...
+                    );
+                  })}
+                  <div ref={chatEndRef} />
                 </div>
-              )}
 
-              {/* Reply Preview */}
-              {replyTo && (
-                <div className="px-3 py-1.5 bg-indigo-500/10 border-t border-indigo-500/20 flex items-center justify-between gap-2 text-xs">
-                  <div className="truncate text-slate-300">
-                    Đang trả lời{" "}
-                    <span className="font-semibold text-indigo-300">
-                      {replyTo.sender}
+                {/* Typing Indicator */}
+                {typingNicknames.length > 0 && (
+                  <div className="px-4 py-1 text-[11px] text-[#DBDEE1] font-medium flex items-center gap-1.5">
+                    <span className="inline-flex gap-0.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#DBDEE1] animate-bounce" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#DBDEE1] animate-bounce [animation-delay:150ms]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#DBDEE1] animate-bounce [animation-delay:300ms]" />
                     </span>
-                    : {replyTo.text}
+                    <span>
+                      <strong>{typingNicknames.join(", ")}</strong> đang nhập...
+                    </span>
                   </div>
+                )}
+
+                {/* Reply Preview */}
+                {replyTo && (
+                  <div className="mx-3 mt-1 px-3 py-1.5 rounded-t-lg bg-[#2B2D31] border-b border-[#1F2023] flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-[#B5BAC1]">
+                      Đang trả lời{" "}
+                      <strong className="text-[#F2F3F5]">
+                        @{replyTo.sender}
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setReplyTo(null)}
+                      className="p-0.5 text-[#949BA4] hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Discord Chat Input Pill */}
+                <form
+                  onSubmit={handleSendMessage}
+                  className={`px-3 pb-3 ${replyTo ? "" : "pt-2"}`}
+                >
+                  <div
+                    className={`flex items-center gap-2 bg-[#383A40] px-3 py-2 ${
+                      replyTo ? "rounded-b-lg" : "rounded-lg"
+                    }`}
+                  >
+                    <input
+                      type="text"
+                      value={messageInput}
+                      onChange={(e) => handleInputChange(e.target.value)}
+                      placeholder={`Nhắn tin tới #${roomTitle}`}
+                      className="flex-1 bg-transparent text-sm text-[#DBDEE1] placeholder:text-[#80848E] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="p-1.5 rounded bg-[#5865F2] hover:bg-[#4752C4] text-white transition cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </form>
+              </>
+            ) : (
+              /* AI Assistant Panel */
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                <div className="p-4 rounded-xl bg-[#2B2D31] border border-[#1F2023] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="text-sm font-bold text-[#F2F3F5] flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-[#949CF7]" />
+                      AI Tóm tắt thảo luận
+                    </div>
+                    {summaryProvider && (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[#5865F2]/20 text-[#949CF7]">
+                        {summaryProvider}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#B5BAC1] leading-relaxed">
+                    Tổng hợp nhanh những ý chính mọi người vừa thảo luận bằng
+                    Gemini LLM.
+                  </p>
                   <button
                     type="button"
-                    onClick={() => setReplyTo(null)}
-                    className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
+                    onClick={handleSummarize}
+                    disabled={summarizing}
+                    className="w-full py-2 rounded bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white text-xs font-semibold transition cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    {summarizing ? "Đang tóm tắt..." : "Tóm tắt cuộc trò chuyện"}
                   </button>
-                </div>
-              )}
-
-              <form
-                onSubmit={handleSendMessage}
-                className="p-3 border-t border-white/10 flex gap-2 bg-[#0b0d14]/40"
-              >
-                <input
-                  type="text"
-                  value={messageInput}
-                  onChange={(e) => handleInputChange(e.target.value)}
-                  placeholder="Nhập tin nhắn thảo luận..."
-                  className="flex-1 px-3 py-2 rounded-xl bg-[#131726] border border-white/10 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
-                />
-                <button
-                  type="submit"
-                  className="p-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white transition cursor-pointer"
-                >
-                  <Send className="w-4 h-4" />
-                </button>
-              </form>
-            </>
-          )}
-
-          {activeTab === "members" && (
-            <div className="flex-1 overflow-y-auto p-3 space-y-2">
-              {members.map((m) => (
-                <div
-                  key={m.socketId}
-                  className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-full bg-indigo-600 flex items-center justify-center text-xs font-bold">
-                      {m.nickname.slice(0, 2).toUpperCase()}
+                  {summaryText && (
+                    <div className="p-3 rounded-lg bg-[#1E1F22] text-xs text-[#DBDEE1] whitespace-pre-line leading-relaxed">
+                      {summaryText}
                     </div>
-                    <div>
-                      <div className="text-sm font-medium text-white">
-                        {m.nickname}
-                        {m.nickname === nickname ? " (Bạn)" : ""}
-                      </div>
-                      <div className="text-[11px] text-emerald-400">
-                        Đang online
-                      </div>
-                    </div>
-                  </div>
-                  {m.isHost && (
-                    <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/25">
-                      <Crown className="w-3 h-3" />
-                      Host
-                    </span>
                   )}
                 </div>
-              ))}
-            </div>
-          )}
 
-          {activeTab === "ai" && (
-            <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
-              {/* Chat Summarizer */}
-              <div className="p-3.5 rounded-xl bg-violet-500/10 border border-violet-500/25 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="text-sm font-semibold text-violet-300 flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4" />
-                    Tóm tắt thảo luận
+                <div className="p-4 rounded-xl bg-[#2B2D31] border border-[#1F2023] space-y-3">
+                  <div className="text-sm font-bold text-[#F2F3F5] flex items-center gap-1.5">
+                    <BarChart3 className="w-4 h-4 text-[#23A55A]" />
+                    Minh chứng đồng bộ thời gian thực
                   </div>
-                  {summaryProvider && (
-                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-200">
-                      {summaryProvider}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  Tổng hợp nhanh nội dung nhóm đã bàn luận khi bạn mới vào phòng.
-                </p>
-                <button
-                  type="button"
-                  onClick={handleSummarize}
-                  disabled={summarizing}
-                  className="w-full py-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white text-xs font-semibold transition cursor-pointer"
-                >
-                  {summarizing ? "Đang tóm tắt..." : "Tóm tắt cuộc trò chuyện"}
-                </button>
-                {summaryText && (
-                  <div className="p-2.5 rounded-lg bg-[#0b0d14]/80 border border-white/10 text-xs text-slate-200 whitespace-pre-line leading-relaxed">
-                    {summaryText}
-                  </div>
-                )}
-              </div>
-
-              {/* Sync Benchmark Metrics */}
-              <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/10 space-y-2.5">
-                <div className="text-sm font-semibold text-white flex items-center gap-1.5">
-                  <BarChart3 className="w-4 h-4 text-emerald-400" />
-                  Minh chứng đồng bộ thời gian thực
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="p-2 rounded-lg bg-[#0b0d14] border border-white/5">
-                    <div className="text-slate-400 text-[11px]">Sync Drift TB</div>
-                    <div className="font-bold text-emerald-400 mt-0.5">
-                      {metrics.avgDriftMs} ms
+                  <div className="grid grid-cols-2 gap-2.5 text-xs">
+                    <div className="p-2.5 rounded-lg bg-[#1E1F22]">
+                      <div className="text-[#949BA4] text-[11px]">
+                        Sync Drift TB
+                      </div>
+                      <div className="font-bold text-[#23A55A] text-sm mt-0.5">
+                        {metrics.avgDriftMs} ms
+                      </div>
                     </div>
-                  </div>
-                  <div className="p-2 rounded-lg bg-[#0b0d14] border border-white/5">
-                    <div className="text-slate-400 text-[11px]">Số lần đồng bộ</div>
-                    <div className="font-bold text-indigo-400 mt-0.5">
-                      {metrics.syncCount} lần
+                    <div className="p-2.5 rounded-lg bg-[#1E1F22]">
+                      <div className="text-[#949BA4] text-[11px]">
+                        Số lần đồng bộ
+                      </div>
+                      <div className="font-bold text-[#949CF7] text-sm mt-0.5">
+                        {metrics.syncCount} lần
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
-          )}
-        </aside>
+            )}
+          </aside>
+        </div>
       </div>
     </div>
   );
