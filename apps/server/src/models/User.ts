@@ -2,8 +2,12 @@ import mongoose, { Schema } from "mongoose";
 
 export interface IUser {
   username: string;
+  email: string;
   displayName: string;
   passwordHash: string;
+  isVerified: boolean;
+  verificationCode?: string;
+  verificationExpires?: Date;
   createdAt: Date;
 }
 
@@ -17,6 +21,13 @@ const userSchema = new Schema<IUser>({
     minlength: 3,
     maxlength: 30,
   },
+  email: {
+    type: String,
+    required: true,
+    unique: true,
+    trim: true,
+    lowercase: true,
+  },
   displayName: {
     type: String,
     required: true,
@@ -26,6 +37,16 @@ const userSchema = new Schema<IUser>({
   passwordHash: {
     type: String,
     required: true,
+  },
+  isVerified: {
+    type: Boolean,
+    default: false,
+  },
+  verificationCode: {
+    type: String,
+  },
+  verificationExpires: {
+    type: Date,
   },
   createdAt: {
     type: Date,
