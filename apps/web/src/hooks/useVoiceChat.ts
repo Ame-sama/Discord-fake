@@ -28,6 +28,8 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
   const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const isDeafenedRef = useRef(false);
   isDeafenedRef.current = isDeafened;
+  const isMutedRef = useRef(false);
+  isMutedRef.current = isMuted;
   const mutedPeersRef = useRef<Record<string, boolean>>({});
   mutedPeersRef.current = mutedPeers;
   const peerVolumesRef = useRef<Record<string, number>>({});
@@ -140,7 +142,6 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
     }
 
     setInVoice(false);
-    setIsMuted(false);
   }, [socket, roomId, closePeer]);
 
   const joinVoice = useCallback(async () => {
@@ -157,11 +158,16 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
         },
         video: false,
       });
+
+      const mutedBeforeJoin = isMutedRef.current;
+      for (const track of stream.getAudioTracks()) {
+        track.enabled = !mutedBeforeJoin;
+      }
+
       localStreamRef.current = stream;
       setInVoice(true);
-      setIsMuted(false);
       await refreshDevices();
-      socket.emit("voice_join", { roomId });
+      socket.emit("voice_join", { roomId, isMuted: mutedBeforeJoin });
     } catch {
       setVoiceError(
         "Không thể truy cập Micro. Hãy cấp quyền Micro trên trình duyệt."
@@ -212,13 +218,16 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
   );
 
   const toggleMute = useCallback(() => {
-    if (!localStreamRef.current) return;
     const nextMuted = !isMuted;
-    for (const track of localStreamRef.current.getAudioTracks()) {
-      track.enabled = !nextMuted;
-    }
+    isMutedRef.current = nextMuted;
     setIsMuted(nextMuted);
-    socket?.emit("voice_mute_state", { roomId, isMuted: nextMuted });
+
+    if (localStreamRef.current) {
+      for (const track of localStreamRef.current.getAudioTracks()) {
+        track.enabled = !nextMuted;
+      }
+      socket?.emit("voice_mute_state", { roomId, isMuted: nextMuted });
+    }
   }, [isMuted, socket, roomId]);
 
   const toggleDeafen = useCallback(() => {

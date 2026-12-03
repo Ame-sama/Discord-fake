@@ -69,23 +69,9 @@ export function VoiceControlBar({
     (m) => m.socketId !== selfSocketId
   );
 
-  if (!inVoice) {
-    return (
-      <button
-        type="button"
-        onClick={onJoinVoice}
-        className="px-2.5 py-1.5 rounded-md bg-[#23A55A] hover:bg-[#1A8245] text-white text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
-        title="Tham gia phòng thoại chung"
-      >
-        <Volume2 className="w-3.5 h-3.5" />
-        Vào Voice
-      </button>
-    );
-  }
-
   return (
     <div ref={containerRef} className="relative flex items-center gap-1.5">
-      {/* Split Mic Pill (Discord Style) */}
+      {/* Split Mic Pill (Always available: pre-mute before joining or mute while in voice) */}
       <div
         className={`flex items-center rounded-lg overflow-hidden transition ${
           isMuted

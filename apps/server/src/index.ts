@@ -422,33 +422,36 @@ io.on("connection", (socket) => {
   });
 
   // WebRTC Voice Chat Signaling
-  socket.on("voice_join", (payload: { roomId: string }) => {
-    const room = roomStore.getRoom(payload.roomId);
-    const member = roomStore.getMember(payload.roomId, socket.id);
-    if (!room || !member) return;
+  socket.on(
+    "voice_join",
+    (payload: { roomId: string; isMuted?: boolean }) => {
+      const room = roomStore.getRoom(payload.roomId);
+      const member = roomStore.getMember(payload.roomId, socket.id);
+      if (!room || !member) return;
 
-    member.inVoice = true;
-    member.isMuted = false;
+      member.inVoice = true;
+      member.isMuted = Boolean(payload.isMuted);
 
-    const existingVoicePeers = room.members
-      .filter((m) => m.inVoice && m.socketId !== socket.id)
-      .map((m) => ({
-        socketId: m.socketId,
-        nickname: m.nickname,
-        isMuted: Boolean(m.isMuted),
-      }));
+      const existingVoicePeers = room.members
+        .filter((m) => m.inVoice && m.socketId !== socket.id)
+        .map((m) => ({
+          socketId: m.socketId,
+          nickname: m.nickname,
+          isMuted: Boolean(m.isMuted),
+        }));
 
-    socket.emit("voice_peers", { peers: existingVoicePeers });
-    socket.to(payload.roomId).emit("voice_user_joined", {
-      socketId: socket.id,
-      nickname: member.nickname,
-      isMuted: false,
-    });
-    io.to(payload.roomId).emit("members_updated", {
-      members: room.members,
-      hostSocketId: room.hostSocketId,
-    });
-  });
+      socket.emit("voice_peers", { peers: existingVoicePeers });
+      socket.to(payload.roomId).emit("voice_user_joined", {
+        socketId: socket.id,
+        nickname: member.nickname,
+        isMuted: member.isMuted,
+      });
+      io.to(payload.roomId).emit("members_updated", {
+        members: room.members,
+        hostSocketId: room.hostSocketId,
+      });
+    }
+  );
 
   socket.on("voice_leave", (payload: { roomId: string }) => {
     const room = roomStore.getRoom(payload.roomId);
