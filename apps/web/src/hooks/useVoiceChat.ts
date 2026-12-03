@@ -1,11 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Socket } from "socket.io-client";
 
+const BASE_ICE_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun1.l.google.com:19302" },
+  { urls: "stun:stun2.l.google.com:19302" },
+  // Free OpenRelay TURN servers for symmetric NAT / different networks
+  {
+    urls: "turn:openrelay.metered.ca:80",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+  {
+    urls: "turn:openrelay.metered.ca:443",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+  {
+    urls: "turn:openrelay.metered.ca:443?transport=tcp",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+];
+
+if (import.meta.env.VITE_TURN_URL) {
+  BASE_ICE_SERVERS.push({
+    urls: import.meta.env.VITE_TURN_URL,
+    username: import.meta.env.VITE_TURN_USER || "",
+    credential: import.meta.env.VITE_TURN_PASS || "",
+  });
+}
+
 const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-  ],
+  iceServers: BASE_ICE_SERVERS,
+  iceCandidatePoolSize: 10,
 };
 
 type SignalPayload =
@@ -25,6 +53,9 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
 
   const localStreamRef = useRef<MediaStream | null>(null);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const pendingCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(
+    new Map()
+  );
   const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const isDeafenedRef = useRef(false);
   isDeafenedRef.current = isDeafened;
@@ -60,6 +91,7 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
       pc.close();
       peersRef.current.delete(peerId);
     }
+    pendingCandidatesRef.current.delete(peerId);
     const audio = audioElsRef.current.get(peerId);
     if (audio) {
       audio.srcObject = null;
@@ -67,6 +99,23 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
       audioElsRef.current.delete(peerId);
     }
   }, []);
+
+  const flushPendingCandidates = useCallback(
+    async (peerId: string, pc: RTCPeerConnection) => {
+      const queued = pendingCandidatesRef.current.get(peerId);
+      if (!queued || queued.length === 0) return;
+      pendingCandidatesRef.current.delete(peerId);
+
+      for (const candidate of queued) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch {
+          // Ignore invalid candidate
+        }
+      }
+    },
+    []
+  );
 
   const createPeerConnection = useCallback(
     (peerId: string) => {
@@ -93,8 +142,7 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
       };
 
       pc.ontrack = (event) => {
-        const [stream] = event.streams;
-        if (!stream) return;
+        const stream = event.streams[0] || new MediaStream([event.track]);
 
         let audio = audioElsRef.current.get(peerId);
         if (!audio) {
@@ -109,16 +157,15 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
           isDeafenedRef.current || Boolean(mutedPeersRef.current[peerId]);
         const vol = peerVolumesRef.current[peerId] ?? 100;
         audio.volume = Math.max(0, Math.min(1, vol / 100));
-        audio.play().catch(() => {
-          // Ignore autoplay restriction
+        audio.play().catch((err) => {
+          console.warn("[Voice] Autoplay blocked:", err);
         });
       };
 
-      pc.onconnectionstatechange = () => {
-        if (
-          pc.connectionState === "failed" ||
-          pc.connectionState === "closed"
-        ) {
+      pc.oniceconnectionstatechange = () => {
+        if (pc.iceConnectionState === "failed") {
+          pc.restartIce();
+        } else if (pc.iceConnectionState === "closed") {
           closePeer(peerId);
         }
       };
@@ -250,31 +297,27 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
     [syncAudioMuteStates]
   );
 
-  const setPeerVolume = useCallback(
-    (peerId: string, volume: number) => {
-      const clamped = Math.max(0, Math.min(100, volume));
-      const nextVols = { ...peerVolumesRef.current, [peerId]: clamped };
-      peerVolumesRef.current = nextVols;
-      setPeerVolumes(nextVols);
+  const setPeerVolume = useCallback((peerId: string, volume: number) => {
+    const clamped = Math.max(0, Math.min(100, volume));
+    const nextVols = { ...peerVolumesRef.current, [peerId]: clamped };
+    peerVolumesRef.current = nextVols;
+    setPeerVolumes(nextVols);
 
-      // If user drags volume > 0 while muted, auto-unmute locally
-      if (clamped > 0 && mutedPeersRef.current[peerId]) {
-        const nextMuted = { ...mutedPeersRef.current, [peerId]: false };
-        mutedPeersRef.current = nextMuted;
-        setMutedPeers(nextMuted);
-      }
+    if (clamped > 0 && mutedPeersRef.current[peerId]) {
+      const nextMuted = { ...mutedPeersRef.current, [peerId]: false };
+      mutedPeersRef.current = nextMuted;
+      setMutedPeers(nextMuted);
+    }
 
-      const audio = audioElsRef.current.get(peerId);
-      if (audio) {
-        audio.volume = clamped / 100;
-        audio.muted =
-          isDeafenedRef.current ||
-          clamped === 0 ||
-          Boolean(mutedPeersRef.current[peerId]);
-      }
-    },
-    []
-  );
+    const audio = audioElsRef.current.get(peerId);
+    if (audio) {
+      audio.volume = clamped / 100;
+      audio.muted =
+        isDeafenedRef.current ||
+        clamped === 0 ||
+        Boolean(mutedPeersRef.current[peerId]);
+    }
+  }, []);
 
   useEffect(() => {
     if (!socket) return;
@@ -301,7 +344,10 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
       const pc = createPeerConnection(data.fromSocketId);
 
       if (data.signal.type === "offer") {
-        await pc.setRemoteDescription(new RTCSessionDescription(data.signal.sdp));
+        await pc.setRemoteDescription(
+          new RTCSessionDescription(data.signal.sdp)
+        );
+        await flushPendingCandidates(data.fromSocketId, pc);
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         socket.emit("voice_signal", {
@@ -309,12 +355,24 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
           signal: { type: "answer", sdp: answer },
         });
       } else if (data.signal.type === "answer") {
-        await pc.setRemoteDescription(new RTCSessionDescription(data.signal.sdp));
+        await pc.setRemoteDescription(
+          new RTCSessionDescription(data.signal.sdp)
+        );
+        await flushPendingCandidates(data.fromSocketId, pc);
       } else if (data.signal.type === "candidate") {
-        try {
-          await pc.addIceCandidate(new RTCIceCandidate(data.signal.candidate));
-        } catch {
-          // Ignore stale ICE candidates
+        if (pc.remoteDescription && pc.remoteDescription.type) {
+          try {
+            await pc.addIceCandidate(
+              new RTCIceCandidate(data.signal.candidate)
+            );
+          } catch {
+            // Ignore invalid ICE candidate
+          }
+        } else {
+          const queue =
+            pendingCandidatesRef.current.get(data.fromSocketId) || [];
+          queue.push(data.signal.candidate);
+          pendingCandidatesRef.current.set(data.fromSocketId, queue);
         }
       }
     };
@@ -332,7 +390,7 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
       socket.off("voice_signal", handleVoiceSignal);
       socket.off("voice_user_left", handleVoiceUserLeft);
     };
-  }, [socket, createPeerConnection, closePeer]);
+  }, [socket, createPeerConnection, closePeer, flushPendingCandidates]);
 
   useEffect(() => {
     return () => {
