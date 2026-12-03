@@ -1,4 +1,4 @@
-export type VideoType = "youtube" | "html5";
+export type VideoType = "youtube" | "html5" | "bilibili";
 export type ControlMode = "host-only" | "everyone";
 
 export interface VideoState {
@@ -59,6 +59,34 @@ export function parseVideoUrl(url: string): {
   if (ytMatch && ytMatch[1]) {
     return { videoType: "youtube", videoIdOrSrc: ytMatch[1] };
   }
+
+  // Bilibili: https://www.bilibili.com/video/BV1xx411c7mD/?p=2 or av123456 or player.bilibili.com
+  if (/bilibili\.com/i.test(trimmed)) {
+    const bvMatch = trimmed.match(/(BV[a-zA-Z0-9]+)/);
+    const avMatch = trimmed.match(/\/video\/av(\d+)/i);
+    const pageMatch = trimmed.match(/[?&]p=(\d+)/);
+    const page = pageMatch ? pageMatch[1] : "1";
+
+    if (bvMatch && bvMatch[1]) {
+      return {
+        videoType: "bilibili",
+        videoIdOrSrc: `https://player.bilibili.com/player.html?bvid=${bvMatch[1]}&page=${page}&high_quality=1&danmaku=0`,
+      };
+    }
+    if (avMatch && avMatch[1]) {
+      return {
+        videoType: "bilibili",
+        videoIdOrSrc: `https://player.bilibili.com/player.html?aid=${avMatch[1]}&page=${page}&high_quality=1&danmaku=0`,
+      };
+    }
+    if (trimmed.includes("player.bilibili.com")) {
+      return {
+        videoType: "bilibili",
+        videoIdOrSrc: trimmed,
+      };
+    }
+  }
+
   return { videoType: "html5", videoIdOrSrc: trimmed };
 }
 
@@ -189,6 +217,34 @@ class RoomStore {
 
   canControl(room: RoomState, socketId: string): boolean {
     return room.controlMode === "everyone" || room.hostSocketId === socketId;
+  }
+
+  transferHost(
+    roomId: string,
+    currentHostSocketId: string,
+    targetSocketId: string
+  ): {
+    room: RoomState;
+    oldHostName: string;
+    newHostName: string;
+  } | null {
+    const room = this.rooms.get(roomId);
+    if (!room || room.hostSocketId !== currentHostSocketId) return null;
+    if (currentHostSocketId === targetSocketId) return null;
+
+    const oldHost = room.members.find((m) => m.socketId === currentHostSocketId);
+    const newHost = room.members.find((m) => m.socketId === targetSocketId);
+    if (!oldHost || !newHost) return null;
+
+    oldHost.isHost = false;
+    newHost.isHost = true;
+    room.hostSocketId = newHost.socketId;
+
+    return {
+      room,
+      oldHostName: oldHost.nickname,
+      newHostName: newHost.nickname,
+    };
   }
 }
 

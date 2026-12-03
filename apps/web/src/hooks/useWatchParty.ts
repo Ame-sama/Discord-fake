@@ -191,6 +191,13 @@ export function useWatchParty({
       showNotice(data.reason);
     });
 
+    socket.on(
+      "host_transferred",
+      (data: { newHostSocketId: string; newHostName: string }) => {
+        showNotice(`Quyền chủ phòng đã được chuyển cho ${data.newHostName}`);
+      }
+    );
+
     socket.on("chat_message", (msg: ChatMessage) => {
       setMessages((prev) => [...prev, msg]);
     });
@@ -268,6 +275,10 @@ export function useWatchParty({
 
   const changeVideo = useCallback(
     (videoUrl: string) => {
+      if (!isHost && controlMode === "host-only") {
+        showNotice("Host đã khóa quyền đổi video & tua!");
+        return;
+      }
       socketRef.current?.emit("sync_action", {
         roomId,
         action: "change_video",
@@ -276,26 +287,56 @@ export function useWatchParty({
       });
       // Also update local player immediately if allowed
       setVideoState((prev) => {
-        const ytMatch = videoUrl
-          .trim()
-          .match(
-            /^.*(?:youtu\.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=|shorts\/)([^#&?]{11}).*/
-          );
-        const videoType = ytMatch && ytMatch[1] ? "youtube" : "html5";
-        const videoIdOrSrc =
-          ytMatch && ytMatch[1] ? ytMatch[1] : videoUrl.trim();
+        const trimmed = videoUrl.trim();
+        const ytMatch = trimmed.match(
+          /^.*(?:youtu\.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=|shorts\/)([^#&?]{11}).*/
+        );
+        if (ytMatch && ytMatch[1]) {
+          return {
+            ...prev,
+            videoUrl: trimmed,
+            videoType: "youtube",
+            videoIdOrSrc: ytMatch[1],
+            currentTime: 0,
+            isPlaying: true,
+            updatedAt: Date.now(),
+          };
+        }
+
+        if (/bilibili\.com/i.test(trimmed)) {
+          const bvMatch = trimmed.match(/(BV[a-zA-Z0-9]+)/);
+          const avMatch = trimmed.match(/\/video\/av(\d+)/i);
+          const pageMatch = trimmed.match(/[?&]p=(\d+)/);
+          const page = pageMatch ? pageMatch[1] : "1";
+          let embedUrl = trimmed;
+          if (bvMatch && bvMatch[1]) {
+            embedUrl = `https://player.bilibili.com/player.html?bvid=${bvMatch[1]}&page=${page}&high_quality=1&danmaku=0`;
+          } else if (avMatch && avMatch[1]) {
+            embedUrl = `https://player.bilibili.com/player.html?aid=${avMatch[1]}&page=${page}&high_quality=1&danmaku=0`;
+          }
+          return {
+            ...prev,
+            videoUrl: trimmed,
+            videoType: "bilibili",
+            videoIdOrSrc: embedUrl,
+            currentTime: 0,
+            isPlaying: true,
+            updatedAt: Date.now(),
+          };
+        }
+
         return {
           ...prev,
-          videoUrl: videoUrl.trim(),
-          videoType,
-          videoIdOrSrc,
+          videoUrl: trimmed,
+          videoType: "html5",
+          videoIdOrSrc: trimmed,
           currentTime: 0,
           isPlaying: true,
           updatedAt: Date.now(),
         };
       });
     },
-    [roomId]
+    [roomId, isHost, controlMode, showNotice]
   );
 
   const toggleControlMode = useCallback(() => {
@@ -358,6 +399,14 @@ export function useWatchParty({
     [roomId, roomName, nickname]
   );
 
+  const transferHost = useCallback(
+    (targetSocketId: string) => {
+      if (!isHost) return;
+      socketRef.current?.emit("transfer_host", { roomId, targetSocketId });
+    },
+    [isHost, roomId]
+  );
+
   return {
     connected,
     passwordRequired,
@@ -381,5 +430,6 @@ export function useWatchParty({
     setTyping,
     sendReaction,
     submitRoomPassword,
+    transferHost,
   };
 }

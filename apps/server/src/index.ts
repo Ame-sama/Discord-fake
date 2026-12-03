@@ -305,6 +305,48 @@ io.on("connection", (socket) => {
     }
   );
 
+  socket.on(
+    "transfer_host",
+    (payload: { roomId: string; targetSocketId: string }) => {
+      const result = roomStore.transferHost(
+        payload.roomId,
+        socket.id,
+        payload.targetSocketId
+      );
+      if (!result) return;
+
+      const { room, oldHostName, newHostName } = result;
+      if (isDbConnected()) {
+        RoomModel.updateOne(
+          { roomId: payload.roomId },
+          { hostName: newHostName }
+        ).catch(() => {});
+      }
+
+      const sysMsg: ChatMessage = {
+        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        roomId: payload.roomId,
+        senderSocketId: "system",
+        sender: "Hệ thống",
+        isHost: false,
+        text: `${oldHostName} đã nhường quyền chủ phòng cho ${newHostName}`,
+        type: "system",
+        createdAt: Date.now(),
+      };
+      roomStore.addMessage(payload.roomId, sysMsg);
+      io.to(payload.roomId).emit("chat_message", sysMsg);
+
+      io.to(payload.roomId).emit("members_updated", {
+        members: room.members,
+        hostSocketId: room.hostSocketId,
+      });
+      io.to(payload.roomId).emit("host_transferred", {
+        newHostSocketId: room.hostSocketId,
+        newHostName,
+      });
+    }
+  );
+
   socket.on("request_sync", (payload: { roomId: string }) => {
     const room = roomStore.getRoom(payload.roomId);
     if (!room) return;

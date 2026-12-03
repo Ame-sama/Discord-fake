@@ -305,6 +305,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       <div className="relative w-full aspect-video bg-black rounded-2xl overflow-hidden border border-white/10 shadow-2xl">
         {videoState.videoType === "youtube" ? (
           <div ref={ytContainerRef} className="w-full h-full" />
+        ) : videoState.videoType === "bilibili" ? (
+          <iframe
+            src={videoState.videoIdOrSrc}
+            className="w-full h-full border-0"
+            allowFullScreen
+            sandbox="allow-top-navigation allow-same-origin allow-forms allow-scripts allow-popups"
+            title="Bilibili Player"
+          />
         ) : (
           <video
             ref={html5Ref}
@@ -348,8 +356,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         )}
 
         {!canControl && (
-          <div className="pointer-events-none absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/70 border border-white/10 text-[11px] text-amber-300 backdrop-blur-sm">
-            Chế độ chỉ Host điều khiển
+          <div className="pointer-events-none absolute top-3 left-3 px-2.5 py-1 rounded-full bg-black/75 border border-white/10 text-[11px] text-[#F0B232] backdrop-blur-sm">
+            Đã khóa tua & đổi video (Chỉ Host)
           </div>
         )}
       </div>

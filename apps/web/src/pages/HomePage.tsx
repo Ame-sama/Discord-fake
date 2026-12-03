@@ -420,7 +420,7 @@ export default function HomePage() {
                 </button>
               </div>
               <div className="text-[11px] text-[#949BA4]">
-                Hỗ trợ cả link YouTube và link video `.mp4` trực tiếp.
+                Hỗ trợ link YouTube, Bilibili và video `.mp4` trực tiếp.
               </div>
             </form>
           </section>

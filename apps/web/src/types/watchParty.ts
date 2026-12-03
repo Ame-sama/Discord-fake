@@ -1,4 +1,4 @@
-export type VideoType = "youtube" | "html5";
+export type VideoType = "youtube" | "html5" | "bilibili";
 export type ControlMode = "host-only" | "everyone";
 
 export interface VideoState {
