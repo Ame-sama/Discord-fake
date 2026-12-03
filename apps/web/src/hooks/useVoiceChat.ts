@@ -17,6 +17,9 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
   const [inVoice, setInVoice] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [isDeafened, setIsDeafened] = useState(false);
+  const [mutedPeers, setMutedPeers] = useState<Record<string, boolean>>({});
+  const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
+  const [selectedMicId, setSelectedMicId] = useState<string>("");
   const [voiceError, setVoiceError] = useState<string | null>(null);
 
   const localStreamRef = useRef<MediaStream | null>(null);
@@ -24,6 +27,25 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
   const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const isDeafenedRef = useRef(false);
   isDeafenedRef.current = isDeafened;
+  const mutedPeersRef = useRef<Record<string, boolean>>({});
+  mutedPeersRef.current = mutedPeers;
+
+  const refreshDevices = useCallback(async () => {
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const mics = devices.filter((d) => d.kind === "audioinput");
+      setAudioInputs(mics);
+    } catch {
+      // Ignore enumerateDevices error
+    }
+  }, []);
+
+  const syncAudioMuteStates = useCallback(() => {
+    for (const [peerId, audio] of audioElsRef.current.entries()) {
+      audio.muted =
+        isDeafenedRef.current || Boolean(mutedPeersRef.current[peerId]);
+    }
+  }, []);
 
   const closePeer = useCallback((peerId: string) => {
     const pc = peersRef.current.get(peerId);
@@ -76,9 +98,10 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
           audioElsRef.current.set(peerId, audio);
         }
         audio.srcObject = stream;
-        audio.muted = isDeafenedRef.current;
+        audio.muted =
+          isDeafenedRef.current || Boolean(mutedPeersRef.current[peerId]);
         audio.play().catch(() => {
-          // Ignore autoplay restriction if triggered before gesture
+          // Ignore autoplay restriction
         });
       };
 
@@ -120,6 +143,7 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
+          deviceId: selectedMicId ? { exact: selectedMicId } : undefined,
           echoCancellation: true,
           noiseSuppression: true,
           autoGainControl: true,
@@ -129,6 +153,7 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
       localStreamRef.current = stream;
       setInVoice(true);
       setIsMuted(false);
+      await refreshDevices();
       socket.emit("voice_join", { roomId });
     } catch {
       setVoiceError(
@@ -136,7 +161,48 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
       );
       window.setTimeout(() => setVoiceError(null), 4000);
     }
-  }, [socket, roomId, inVoice]);
+  }, [socket, roomId, inVoice, selectedMicId, refreshDevices]);
+
+  const switchMicrophone = useCallback(
+    async (deviceId: string) => {
+      setSelectedMicId(deviceId);
+      if (!inVoice || !localStreamRef.current) return;
+
+      try {
+        const newStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            deviceId: { exact: deviceId },
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+        const newTrack = newStream.getAudioTracks()[0];
+        if (!newTrack) return;
+
+        newTrack.enabled = !isMuted;
+
+        for (const pc of peersRef.current.values()) {
+          const sender = pc
+            .getSenders()
+            .find((s) => s.track && s.track.kind === "audio");
+          if (sender) {
+            await sender.replaceTrack(newTrack);
+          }
+        }
+
+        for (const oldTrack of localStreamRef.current.getTracks()) {
+          oldTrack.stop();
+        }
+        localStreamRef.current = newStream;
+      } catch {
+        setVoiceError("Không thể chuyển sang micro đã chọn.");
+        window.setTimeout(() => setVoiceError(null), 3000);
+      }
+    },
+    [inVoice, isMuted]
+  );
 
   const toggleMute = useCallback(() => {
     if (!localStreamRef.current) return;
@@ -150,11 +216,23 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
 
   const toggleDeafen = useCallback(() => {
     const nextDeaf = !isDeafened;
+    isDeafenedRef.current = nextDeaf;
     setIsDeafened(nextDeaf);
-    for (const audio of audioElsRef.current.values()) {
-      audio.muted = nextDeaf;
-    }
-  }, [isDeafened]);
+    syncAudioMuteStates();
+  }, [isDeafened, syncAudioMuteStates]);
+
+  const toggleMutePeer = useCallback(
+    (peerId: string) => {
+      const next = {
+        ...mutedPeersRef.current,
+        [peerId]: !mutedPeersRef.current[peerId],
+      };
+      mutedPeersRef.current = next;
+      setMutedPeers(next);
+      syncAudioMuteStates();
+    },
+    [syncAudioMuteStates]
+  );
 
   useEffect(() => {
     if (!socket) return;
@@ -214,7 +292,6 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
     };
   }, [socket, createPeerConnection, closePeer]);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
       for (const peerId of Array.from(peersRef.current.keys())) {
@@ -233,10 +310,15 @@ export function useVoiceChat(socket: Socket | null, roomId: string) {
     inVoice,
     isMuted,
     isDeafened,
+    mutedPeers,
+    audioInputs,
+    selectedMicId,
     voiceError,
     joinVoice,
     leaveVoice,
     toggleMute,
     toggleDeafen,
+    toggleMutePeer,
+    switchMicrophone,
   };
 }
