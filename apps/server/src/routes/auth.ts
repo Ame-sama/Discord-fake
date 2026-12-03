@@ -122,7 +122,7 @@ router.post("/register", async (req, res) => {
         });
       }
 
-      const { sentViaSmtp } = await sendVerificationEmail(
+      const { sentViaSmtp, smtpError } = await sendVerificationEmail(
         email,
         displayName,
         code
@@ -135,6 +135,8 @@ router.post("/register", async (req, res) => {
         ...(sentViaSmtp ? {} : { devCode: code }),
         message: sentViaSmtp
           ? "Đã gửi mã xác nhận 6 chữ số tới email của bạn."
+          : smtpError
+          ? `Không gửi được email (${smtpError}). Dùng mã dự phòng bên dưới để xác nhận.`
           : "Chế độ dev (chưa cấu hình SMTP): dùng mã bên dưới để xác nhận.",
       });
       return;
@@ -178,9 +180,18 @@ router.post("/register", async (req, res) => {
         ? "Đã gửi mã xác nhận 6 chữ số tới email của bạn."
         : "Chế độ dev (chưa cấu hình SMTP): dùng mã bên dưới để xác nhận.",
     });
-  } catch (err) {
+  } catch (err: unknown) {
     console.error("[Auth] Register error:", err);
-    res.status(500).json({ error: "Lỗi server khi đăng ký." });
+    const e = err as { code?: number; message?: string };
+    if (e?.code === 11000) {
+      res.status(409).json({
+        error: "Tên đăng nhập hoặc email đã tồn tại trong hệ thống.",
+      });
+      return;
+    }
+    res.status(500).json({
+      error: `Lỗi server khi đăng ký: ${e?.message || "Unknown error"}`,
+    });
   }
 });
 
