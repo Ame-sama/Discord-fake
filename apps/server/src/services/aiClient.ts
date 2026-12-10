@@ -1,8 +1,96 @@
 import type { ChatMessage } from "../roomStore.js";
 
+export type AiProvider = "auto" | "gemini" | "groq" | "openrouter";
+
+export interface AiKeyConfig {
+  provider: AiProvider;
+  geminiKey: string;
+  groqKey: string;
+  openrouterKey: string;
+}
+
+async function callGeminiText(
+  apiKey: string,
+  prompt: string
+): Promise<string | null> {
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function callGroqText(
+  apiKey: string,
+  prompt: string
+): Promise<string | null> {
+  try {
+    const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: "llama-3.3-70b-versatile",
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.4,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    return data.choices?.[0]?.message?.content?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function callOpenRouterText(
+  apiKey: string,
+  prompt: string
+): Promise<string | null> {
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+        "HTTP-Referer": "https://fakediscord-vn.vercel.app",
+        "X-Title": "CineSync Watch Party",
+      },
+      body: JSON.stringify({
+        model: "meta-llama/llama-3.3-70b-instruct:free",
+        messages: [{ role: "user", content: prompt }],
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    return data.choices?.[0]?.message?.content?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function summarizeRoomChat(
   roomName: string,
-  messages: ChatMessage[]
+  messages: ChatMessage[],
+  config: AiKeyConfig
 ): Promise<{ summary: string; provider: string }> {
   const userMessages = messages.filter((m) => m.type === "user");
   if (userMessages.length === 0) {
@@ -25,53 +113,43 @@ export async function summarizeRoomChat(
     })
     .join("\n");
 
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
-  if (geminiKey) {
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`;
-      const prompt = `Bạn là trợ lý AI của phòng xem video chung "${roomName}". Hãy tóm tắt ngắn gọn bằng tiếng Việt (3-5 gạch đầu dòng) những nội dung chính mà mọi người vừa thảo luận:\n\n${transcript}`;
+  const prompt = `Bạn là trợ lý AI của phòng xem video chung "${roomName}". Hãy tóm tắt ngắn gọn bằng tiếng Việt (3-5 gạch đầu dòng) những nội dung chính mà mọi người vừa thảo luận:\n\n${transcript}`;
 
-      const res = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-        }),
-      });
+  const order: Array<"gemini" | "groq" | "openrouter"> =
+    config.provider === "groq"
+      ? ["groq", "gemini", "openrouter"]
+      : config.provider === "openrouter"
+      ? ["openrouter", "gemini", "groq"]
+      : ["gemini", "groq", "openrouter"];
 
-      if (res.ok) {
-        const data = (await res.json()) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ text?: string }> };
-          }>;
-        };
-        const text =
-          data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
-        if (text) {
-          return { summary: text, provider: "Gemini 3.8 Flash" };
-        }
-      } else {
-        const errText = await res.text();
-        console.error(`[AI] Gemini API lỗi (${res.status}):`, errText);
-      }
-    } catch (err) {
-      console.error("[AI] Lỗi gọi Gemini API, chuyển sang fallback:", err);
+  for (const p of order) {
+    if (p === "gemini" && config.geminiKey) {
+      const out = await callGeminiText(config.geminiKey, prompt);
+      if (out) return { summary: out, provider: "Gemini 3.8 Flash" };
+    }
+    if (p === "groq" && config.groqKey) {
+      const out = await callGroqText(config.groqKey, prompt);
+      if (out) return { summary: out, provider: "Groq Llama 3.3 70B" };
+    }
+    if (p === "openrouter" && config.openrouterKey) {
+      const out = await callOpenRouterText(config.openrouterKey, prompt);
+      if (out) return { summary: out, provider: "OpenRouter Free" };
     }
   }
 
-  // Extractive fallback when GEMINI_API_KEY is not configured
   const total = userMessages.length;
   const participants = Array.from(new Set(userMessages.map((m) => m.sender)));
-
   const recentHighlights = userMessages
     .slice(-4)
     .map((m) => `• ${m.sender}: "${m.text}"`)
     .join("\n");
 
   const fallbackSummary = [
-    `📊 Tổng quan: ${total} tin nhắn từ ${participants.length} thành viên (${participants.slice(0, 5).join(", ")}).`,
-    `💬 Thảo luận gần nhất:\n${recentHighlights}`,
-    `(Lưu ý: Thêm GEMINI_API_KEY vào apps/server/.env để kích hoạt tóm tắt ngữ nghĩa bằng Gemini LLM)`,
+    `Tổng quan: ${total} tin nhắn từ ${participants.length} thành viên (${participants
+      .slice(0, 5)
+      .join(", ")}).`,
+    `Thảo luận gần nhất:\n${recentHighlights}`,
+    `(Thêm API Key cá nhân trong mục "API Key & Model AI" nếu muốn dùng model khác khi server quá tải)`,
   ].join("\n\n");
 
   return { summary: fallbackSummary, provider: "Extractive Fallback" };

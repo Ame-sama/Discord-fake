@@ -25,6 +25,7 @@ import {
   VolumeX,
   PhoneOff,
   Subtitles,
+  KeyRound,
 } from "lucide-react";
 import {
   VideoPlayer,
@@ -33,11 +34,17 @@ import {
 import { FloatingReactions } from "../components/FloatingReactions";
 import { SubtitleOverlay } from "../components/SubtitleOverlay";
 import { SubtitleModal } from "../components/SubtitleModal";
+import { AiSettingsModal } from "../components/AiSettingsModal";
 import { UserAvatar } from "../components/UserAvatar";
 import { VoiceControlBar } from "../components/VoiceControlBar";
 import { useWatchParty } from "../hooks/useWatchParty";
 import { useVoiceChat } from "../hooks/useVoiceChat";
 import { apiUrl } from "../lib/api";
+import {
+  getAiHeaders,
+  hasAnyCustomKey,
+  loadUserAiConfig,
+} from "../lib/aiKeys";
 import type { ChatMessage } from "../types/watchParty";
 
 function formatClockTime(ts: number) {
@@ -149,6 +156,10 @@ export default function RoomPage() {
   const [bilingual, setBilingual] = useState(true);
   const [targetLang, setTargetLang] = useState("vi");
   const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+  const [hasCustomKey, setHasCustomKey] = useState(() =>
+    hasAnyCustomKey(loadUserAiConfig())
+  );
   const [playerCurrentTime, setPlayerCurrentTime] = useState(0);
 
   // Sync subtitle timer (250ms) for YouTube, MP4, and Bilibili
@@ -172,6 +183,9 @@ export default function RoomPage() {
     try {
       const res = await fetch(apiUrl(`/api/rooms/${roomId}/summarize`), {
         method: "POST",
+        headers: {
+          ...getAiHeaders(),
+        },
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
@@ -899,6 +913,28 @@ export default function RoomPage() {
           {/* Tab 3: AI Assistant */}
           {activeTab === "ai" && (
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {/* BYOK & Model Settings Card */}
+              <div className="p-4 rounded-2xl bg-[#18181B] border border-white/[0.08] flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#FAFAFA] flex items-center gap-1.5">
+                    <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                    API Key & Model AI
+                  </div>
+                  <p className="text-[11px] text-[#A1A1AA] truncate mt-0.5">
+                    {hasCustomKey
+                      ? "Đang ưu tiên dùng Key cá nhân của bạn"
+                      : "Đang dùng Key mặc định (Gemini / Groq / OpenRouter)"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAiSettingsOpen(true)}
+                  className="px-3 py-1.5 rounded-lg bg-[#27272A] hover:bg-[#3F3F46] text-xs font-semibold text-[#FAFAFA] shrink-0 cursor-pointer"
+                >
+                  Cài đặt
+                </button>
+              </div>
+
               <div className="p-4 rounded-2xl bg-[#18181B] border border-white/[0.08] space-y-3">
                 <div className="flex items-center justify-between">
                   <div className="text-sm font-bold text-[#FAFAFA] flex items-center gap-1.5">
@@ -971,6 +1007,12 @@ export default function RoomPage() {
         onToggleEnabled={() => setSubtitleEnabled((s) => !s)}
         onToggleBilingual={() => setBilingual((b) => !b)}
         onChangeTargetLang={setTargetLang}
+      />
+
+      <AiSettingsModal
+        isOpen={aiSettingsOpen}
+        onClose={() => setAiSettingsOpen(false)}
+        onSaved={() => setHasCustomKey(hasAnyCustomKey(loadUserAiConfig()))}
       />
     </div>
   );

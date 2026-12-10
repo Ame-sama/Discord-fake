@@ -1,3 +1,5 @@
+import type { AiKeyConfig } from "./aiClient.js";
+
 export interface SubtitleCue {
   start: number;
   end: number;
@@ -205,15 +207,69 @@ export async function fetchYouTubeCaptions(videoId: string): Promise<RawCue[]> {
   }
 }
 
+function extractJsonArray(rawText: string): string[] | null {
+  try {
+    const cleaned = rawText
+      .replace(/^```json\s*/i, "")
+      .replace(/^```\s*/i, "")
+      .replace(/```$/i, "")
+      .trim();
+    const start = cleaned.indexOf("[");
+    const end = cleaned.lastIndexOf("]");
+    if (start === -1 || end === -1) return null;
+    const parsed = JSON.parse(cleaned.slice(start, end + 1));
+    return Array.isArray(parsed) ? parsed.map((x) => String(x)) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function translateBatchOpenAiCompatible(
+  url: string,
+  apiKey: string,
+  model: string,
+  prompt: string,
+  extraHeaders?: Record<string, string>
+): Promise<string[] | null> {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+        ...(extraHeaders || {}),
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "user", content: prompt }],
+        temperature: 0.2,
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    const content = data.choices?.[0]?.message?.content?.trim() || "";
+    return extractJsonArray(content);
+  } catch {
+    return null;
+  }
+}
+
 export async function translateCuesWithGemini(
   rawCues: RawCue[],
-  targetLang: string
+  targetLang: string,
+  config?: AiKeyConfig
 ): Promise<{ cues: SubtitleCue[]; provider: string }> {
   const limited = rawCues.slice(0, 180);
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const geminiKey = config?.geminiKey || process.env.GEMINI_API_KEY?.trim() || "";
+  const groqKey = config?.groqKey || process.env.GROQ_API_KEY?.trim() || "";
+  const openrouterKey =
+    config?.openrouterKey || process.env.OPENROUTER_API_KEY?.trim() || "";
+  const pref = config?.provider || "auto";
   const langName = LANG_LABELS[targetLang] || targetLang;
 
-  if (!geminiKey || limited.length === 0) {
+  if ((!geminiKey && !groqKey && !openrouterKey) || limited.length === 0) {
     return {
       cues: limited.map((c) => ({
         start: c.start,
@@ -221,66 +277,105 @@ export async function translateCuesWithGemini(
         original: c.text,
         translated: c.text,
       })),
-      provider: geminiKey ? "empty" : "Original (No GEMINI_API_KEY)",
+      provider: limited.length === 0 ? "empty" : "Original (No API Key)",
     };
   }
 
+  const order: Array<"gemini" | "groq" | "openrouter"> =
+    pref === "groq"
+      ? ["groq", "gemini", "openrouter"]
+      : pref === "openrouter"
+      ? ["openrouter", "gemini", "groq"]
+      : ["gemini", "groq", "openrouter"];
+
   const BATCH_SIZE = 45;
   const translatedAll: SubtitleCue[] = [];
-  let usedGemini = false;
+  let usedProvider = "";
 
   for (let i = 0; i < limited.length; i += BATCH_SIZE) {
     const batch = limited.slice(i, i + BATCH_SIZE);
     const indexedLines = batch.map((c, idx) => `${idx}: ${c.text}`).join("\n");
+    const prompt = `Dịch danh sách các dòng phụ đề video sau sang ${langName} tự nhiên, ngắn gọn dễ đọc. Trả về ĐÚNG định dạng JSON array các chuỗi theo đúng thứ tự (độ dài array phải đúng bằng ${batch.length}), không thêm giải thích:\n\n${indexedLines}`;
 
-    try {
-      const prompt = `Dịch danh sách các dòng phụ đề video sau sang ${langName} tự nhiên, ngắn gọn dễ đọc. Trả về ĐÚNG định dạng JSON array các chuỗi theo đúng thứ tự (độ dài array phải đúng bằng ${batch.length}), không thêm giải thích hay markdown:\n\n${indexedLines}`;
+    let parsed: string[] | null = null;
 
-      const res = await fetchGeminiWithRetry(geminiKey, {
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json" },
-      });
-
-      if (res.ok) {
-        const data = (await res.json()) as {
-          candidates?: Array<{
-            content?: { parts?: Array<{ text?: string }> };
-          }>;
-        };
-        const rawText =
-          data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
-        const parsed = JSON.parse(rawText) as string[];
-        if (Array.isArray(parsed)) {
-          usedGemini = true;
-          batch.forEach((c, idx) => {
-            translatedAll.push({
-              start: c.start,
-              end: c.end,
-              original: c.text,
-              translated: String(parsed[idx] || c.text),
-            });
+    for (const p of order) {
+      if (p === "gemini" && geminiKey) {
+        try {
+          const res = await fetchGeminiWithRetry(geminiKey, {
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: "application/json" },
           });
-          continue;
+          if (res.ok) {
+            const data = (await res.json()) as {
+              candidates?: Array<{
+                content?: { parts?: Array<{ text?: string }> };
+              }>;
+            };
+            const rawText =
+              data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+            parsed = extractJsonArray(rawText);
+            if (parsed) {
+              usedProvider = "Gemini 3.8 Flash";
+              break;
+            }
+          }
+        } catch {
+          // Try next provider
+        }
+      } else if (p === "groq" && groqKey) {
+        parsed = await translateBatchOpenAiCompatible(
+          "https://api.groq.com/openai/v1/chat/completions",
+          groqKey,
+          "llama-3.3-70b-versatile",
+          prompt
+        );
+        if (parsed) {
+          usedProvider = "Groq Llama 3.3 70B";
+          break;
+        }
+      } else if (p === "openrouter" && openrouterKey) {
+        parsed = await translateBatchOpenAiCompatible(
+          "https://openrouter.ai/api/v1/chat/completions",
+          openrouterKey,
+          "meta-llama/llama-3.3-70b-instruct:free",
+          prompt,
+          {
+            "HTTP-Referer": "https://fakediscord-vn.vercel.app",
+            "X-Title": "CineSync Watch Party",
+          }
+        );
+        if (parsed) {
+          usedProvider = "OpenRouter Free";
+          break;
         }
       }
-    } catch (err) {
-      console.error("[Subtitle] Lỗi dịch batch Gemini:", err);
     }
 
-    // Fallback for this batch
-    batch.forEach((c) => {
-      translatedAll.push({
-        start: c.start,
-        end: c.end,
-        original: c.text,
-        translated: c.text,
+    if (parsed) {
+      batch.forEach((c, idx) => {
+        translatedAll.push({
+          start: c.start,
+          end: c.end,
+          original: c.text,
+          translated: String(parsed![idx] || c.text),
+        });
       });
-    });
+    } else {
+      batch.forEach((c) => {
+        translatedAll.push({
+          start: c.start,
+          end: c.end,
+          original: c.text,
+          translated: c.text,
+        });
+      });
+    }
   }
 
   return {
     cues: translatedAll,
-    provider: usedGemini ? "Gemini 3.8 Flash" : "Original Fallback",
+    provider: usedProvider || "Original Fallback",
   };
 }
 
@@ -335,14 +430,16 @@ export async function generateSubtitlesWithGeminiVideo(
   videoUrl: string,
   videoType: "youtube" | "html5" | "bilibili",
   videoIdOrSrc: string,
-  targetLang: string
+  targetLang: string,
+  customGeminiKey?: string
 ): Promise<{ cues: SubtitleCue[]; provider: string; error?: string }> {
-  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  const geminiKey = customGeminiKey || process.env.GEMINI_API_KEY?.trim();
   if (!geminiKey) {
     return {
       cues: [],
       provider: "none",
-      error: "Chưa cấu hình GEMINI_API_KEY trên server.",
+      error:
+        "Video này không có phụ đề gốc nên cần Gemini API Key để AI nghe trực tiếp âm thanh.",
     };
   }
 

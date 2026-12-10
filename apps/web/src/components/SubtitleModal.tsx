@@ -9,6 +9,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { apiUrl } from "../lib/api";
+import { getAiHeaders } from "../lib/aiKeys";
 import type { VideoType } from "../types/watchParty";
 
 interface SubtitleModalProps {
@@ -73,7 +74,10 @@ export function SubtitleModal({
         apiUrl(`/api/rooms/${roomId}/subtitles/youtube`),
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getAiHeaders(),
+          },
           body: JSON.stringify({ targetLang }),
         }
       );
@@ -108,7 +112,10 @@ export function SubtitleModal({
         apiUrl(`/api/rooms/${roomId}/subtitles/upload`),
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getAiHeaders(),
+          },
           body: JSON.stringify({ content, targetLang }),
         }
       );

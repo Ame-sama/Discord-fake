@@ -9,7 +9,12 @@ import { connectDB, isDbConnected } from "./db.js";
 import authRouter from "./routes/auth.js";
 import { RoomModel } from "./models/Room.js";
 import { MessageModel } from "./models/Message.js";
-import { summarizeRoomChat } from "./services/aiClient.js";
+import { SubtitleCacheModel } from "./models/SubtitleCache.js";
+import {
+  summarizeRoomChat,
+  type AiKeyConfig,
+  type AiProvider,
+} from "./services/aiClient.js";
 import {
   fetchYouTubeCaptions,
   generateSubtitlesWithGeminiVideo,
@@ -70,6 +75,32 @@ app.get("/api/rooms", (_req, res) => {
   });
 });
 
+function extractAiConfig(req: express.Request): AiKeyConfig {
+  const rawProvider = String(req.headers["x-ai-provider"] || "auto")
+    .trim()
+    .toLowerCase();
+  const provider: AiProvider =
+    rawProvider === "gemini" ||
+    rawProvider === "groq" ||
+    rawProvider === "openrouter"
+      ? rawProvider
+      : "auto";
+
+  const userGemini = String(req.headers["x-gemini-api-key"] || "").trim();
+  const userGroq = String(req.headers["x-groq-api-key"] || "").trim();
+  const userOpenRouter = String(
+    req.headers["x-openrouter-api-key"] || ""
+  ).trim();
+
+  return {
+    provider,
+    geminiKey: userGemini || process.env.GEMINI_API_KEY?.trim() || "",
+    groqKey: userGroq || process.env.GROQ_API_KEY?.trim() || "",
+    openrouterKey:
+      userOpenRouter || process.env.OPENROUTER_API_KEY?.trim() || "",
+  };
+}
+
 app.post("/api/rooms/:roomId/summarize", async (req, res) => {
   const { roomId } = req.params;
   const room = roomStore.getRoom(roomId);
@@ -77,7 +108,12 @@ app.post("/api/rooms/:roomId/summarize", async (req, res) => {
     res.status(404).json({ error: "Không tìm thấy phòng đang hoạt động." });
     return;
   }
-  const result = await summarizeRoomChat(room.roomName, room.messages);
+  const aiConfig = extractAiConfig(req);
+  const result = await summarizeRoomChat(
+    room.roomName,
+    room.messages,
+    aiConfig
+  );
   res.json(result);
 });
 
@@ -90,16 +126,56 @@ app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
     return;
   }
 
-  // 1. If YouTube, try fast official captions first
+  const aiConfig = extractAiConfig(req);
+  const videoKey = `${room.videoState.videoType}:${room.videoState.videoIdOrSrc}`;
+
+  // 0. Check MongoDB Subtitle Cache first (instant ~50ms!)
+  if (isDbConnected()) {
+    try {
+      const cached = await SubtitleCacheModel.findOne({
+        videoKey,
+        targetLang,
+      }).lean();
+      if (cached && cached.cues?.length > 0) {
+        room.subtitles = cached.cues;
+        room.subtitleLang = targetLang;
+        io.to(roomId).emit("subtitles_updated", {
+          cues: cached.cues,
+          targetLang,
+          provider: `${cached.provider} (Cached)`,
+        });
+        res.json({
+          count: cached.cues.length,
+          targetLang,
+          provider: `${cached.provider} (Cached)`,
+        });
+        return;
+      }
+    } catch {
+      // Ignore cache read error
+    }
+  }
+
+  // 1. If YouTube, try fast official captions first + translate via Gemini/Groq/OpenRouter
   if (room.videoState.videoType === "youtube") {
     const rawCues = await fetchYouTubeCaptions(room.videoState.videoIdOrSrc);
     if (rawCues.length > 0) {
       const { cues, provider } = await translateCuesWithGemini(
         rawCues,
-        targetLang
+        targetLang,
+        aiConfig
       );
       room.subtitles = cues;
       room.subtitleLang = targetLang;
+
+      if (isDbConnected() && !provider.includes("Fallback") && !provider.includes("No API Key")) {
+        SubtitleCacheModel.findOneAndUpdate(
+          { videoKey, targetLang },
+          { videoKey, targetLang, provider, cues, createdAt: new Date() },
+          { upsert: true }
+        ).catch(() => {});
+      }
+
       io.to(roomId).emit("subtitles_updated", { cues, targetLang, provider });
       res.json({ count: cues.length, targetLang, provider });
       return;
@@ -111,20 +187,35 @@ app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
     room.videoState.videoUrl,
     room.videoState.videoType,
     room.videoState.videoIdOrSrc,
-    targetLang
+    targetLang,
+    aiConfig.geminiKey
   );
 
   if (aiResult.cues.length === 0) {
     res.status(400).json({
       error:
         aiResult.error ||
-        "Không thể tự động tạo phụ đề cho video này. Hãy dùng mục 2 (.srt/.vtt) hoặc mục 3 (Dịch giọng nói Live).",
+        "Không thể tự động tạo phụ đề cho video này. Hãy dùng mục 2 (.srt/.vtt).",
     });
     return;
   }
 
   room.subtitles = aiResult.cues;
   room.subtitleLang = targetLang;
+
+  if (isDbConnected()) {
+    SubtitleCacheModel.findOneAndUpdate(
+      { videoKey, targetLang },
+      {
+        videoKey,
+        targetLang,
+        provider: aiResult.provider,
+        cues: aiResult.cues,
+        createdAt: new Date(),
+      },
+      { upsert: true }
+    ).catch(() => {});
+  }
 
   io.to(roomId).emit("subtitles_updated", {
     cues: aiResult.cues,
@@ -157,7 +248,12 @@ app.post("/api/rooms/:roomId/subtitles/upload", async (req, res) => {
     return;
   }
 
-  const { cues, provider } = await translateCuesWithGemini(rawCues, targetLang);
+  const aiConfig = extractAiConfig(req);
+  const { cues, provider } = await translateCuesWithGemini(
+    rawCues,
+    targetLang,
+    aiConfig
+  );
   room.subtitles = cues;
   room.subtitleLang = targetLang;
 
