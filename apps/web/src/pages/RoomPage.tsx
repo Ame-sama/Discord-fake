@@ -39,6 +39,7 @@ import { UserAvatar } from "../components/UserAvatar";
 import { VoiceControlBar } from "../components/VoiceControlBar";
 import { useWatchParty } from "../hooks/useWatchParty";
 import { useVoiceChat } from "../hooks/useVoiceChat";
+import { useSubtitleTts } from "../hooks/useSubtitleTts";
 import { apiUrl } from "../lib/api";
 import {
   getAiHeaders,
@@ -156,6 +157,8 @@ export default function RoomPage() {
   const [bilingual, setBilingual] = useState(true);
   const [targetLang, setTargetLang] = useState("vi");
   const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
+  const [ttsEnabled, setTtsEnabled] = useState(false);
+  const [ttsRate, setTtsRate] = useState(1.15);
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [hasCustomKey, setHasCustomKey] = useState(() =>
     hasAnyCustomKey(loadUserAiConfig())
@@ -177,6 +180,16 @@ export default function RoomPage() {
     }, 250);
     return () => window.clearInterval(timer);
   }, [subtitleEnabled, subtitles.length, videoState.videoType, videoState.isPlaying]);
+
+  // Free Browser TTS Dubbing (window.speechSynthesis)
+  useSubtitleTts({
+    enabled: ttsEnabled && subtitleEnabled,
+    isPlaying: videoState.isPlaying,
+    cues: subtitles,
+    currentTime: playerCurrentTime,
+    targetLang,
+    rate: ttsRate,
+  });
 
   const handleSummarize = async () => {
     setSummarizing(true);
@@ -535,6 +548,26 @@ export default function RoomPage() {
                   </span>
                 )}
               </button>
+
+              {subtitles.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setTtsEnabled((t) => !t)}
+                  className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer border ${
+                    ttsEnabled
+                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
+                      : "bg-[#18181B] hover:bg-[#27272A] text-[#D4D4D8] border-white/[0.08]"
+                  }`}
+                  title="Bật/tắt Lồng tiếng AI đọc phụ đề miễn phí bằng trình duyệt"
+                >
+                  {ttsEnabled ? (
+                    <Volume2 className="w-4 h-4" />
+                  ) : (
+                    <VolumeX className="w-4 h-4" />
+                  )}
+                  <span className="hidden sm:inline">Lồng tiếng AI</span>
+                </button>
+              )}
 
               <VoiceControlBar
                 inVoice={inVoice}
@@ -1013,9 +1046,13 @@ export default function RoomPage() {
         bilingual={bilingual}
         targetLang={targetLang}
         cueCount={subtitles.length}
+        ttsEnabled={ttsEnabled}
+        ttsRate={ttsRate}
         onToggleEnabled={() => setSubtitleEnabled((s) => !s)}
         onToggleBilingual={() => setBilingual((b) => !b)}
         onChangeTargetLang={setTargetLang}
+        onToggleTts={() => setTtsEnabled((t) => !t)}
+        onChangeTtsRate={setTtsRate}
       />
 
       <AiSettingsModal

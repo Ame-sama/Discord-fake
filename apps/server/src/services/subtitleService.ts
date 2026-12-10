@@ -261,7 +261,7 @@ export async function translateCuesWithGemini(
   targetLang: string,
   config?: AiKeyConfig
 ): Promise<{ cues: SubtitleCue[]; provider: string }> {
-  const limited = rawCues.slice(0, 180);
+  const limited = rawCues.slice(0, 450);
   const geminiKey = config?.geminiKey || process.env.GEMINI_API_KEY?.trim() || "";
   const groqKey = config?.groqKey || process.env.GROQ_API_KEY?.trim() || "";
   const openrouterKey =
@@ -281,26 +281,43 @@ export async function translateCuesWithGemini(
     };
   }
 
+  // For text-to-text subtitle translation, Groq (Llama 3.3 70B) is <1s & avoids Gemini 503
   const order: Array<"gemini" | "groq" | "openrouter"> =
-    pref === "groq"
-      ? ["groq", "gemini", "openrouter"]
+    pref === "gemini"
+      ? ["gemini", "groq", "openrouter"]
       : pref === "openrouter"
-      ? ["openrouter", "gemini", "groq"]
-      : ["gemini", "groq", "openrouter"];
+      ? ["openrouter", "groq", "gemini"]
+      : ["groq", "gemini", "openrouter"];
 
-  const BATCH_SIZE = 45;
-  const translatedAll: SubtitleCue[] = [];
+  const BATCH_SIZE = 50;
+  const batches: RawCue[][] = [];
+  for (let i = 0; i < limited.length; i += BATCH_SIZE) {
+    batches.push(limited.slice(i, i + BATCH_SIZE));
+  }
+
   let usedProvider = "";
 
-  for (let i = 0; i < limited.length; i += BATCH_SIZE) {
-    const batch = limited.slice(i, i + BATCH_SIZE);
+  const translateSingleBatch = async (
+    batch: RawCue[]
+  ): Promise<SubtitleCue[]> => {
     const indexedLines = batch.map((c, idx) => `${idx}: ${c.text}`).join("\n");
     const prompt = `Dịch danh sách các dòng phụ đề video sau sang ${langName} tự nhiên, ngắn gọn dễ đọc. Trả về ĐÚNG định dạng JSON array các chuỗi theo đúng thứ tự (độ dài array phải đúng bằng ${batch.length}), không thêm giải thích:\n\n${indexedLines}`;
 
     let parsed: string[] | null = null;
 
     for (const p of order) {
-      if (p === "gemini" && geminiKey) {
+      if (p === "groq" && groqKey) {
+        parsed = await translateBatchOpenAiCompatible(
+          "https://api.groq.com/openai/v1/chat/completions",
+          groqKey,
+          "llama-3.3-70b-versatile",
+          prompt
+        );
+        if (parsed) {
+          usedProvider = "Groq Llama 3.3 70B";
+          break;
+        }
+      } else if (p === "gemini" && geminiKey) {
         try {
           const res = await fetchGeminiWithRetry(geminiKey, {
             contents: [{ parts: [{ text: prompt }] }],
@@ -323,17 +340,6 @@ export async function translateCuesWithGemini(
         } catch {
           // Try next provider
         }
-      } else if (p === "groq" && groqKey) {
-        parsed = await translateBatchOpenAiCompatible(
-          "https://api.groq.com/openai/v1/chat/completions",
-          groqKey,
-          "llama-3.3-70b-versatile",
-          prompt
-        );
-        if (parsed) {
-          usedProvider = "Groq Llama 3.3 70B";
-          break;
-        }
       } else if (p === "openrouter" && openrouterKey) {
         parsed = await translateBatchOpenAiCompatible(
           "https://openrouter.ai/api/v1/chat/completions",
@@ -353,23 +359,29 @@ export async function translateCuesWithGemini(
     }
 
     if (parsed) {
-      batch.forEach((c, idx) => {
-        translatedAll.push({
-          start: c.start,
-          end: c.end,
-          original: c.text,
-          translated: String(parsed![idx] || c.text),
-        });
-      });
-    } else {
-      batch.forEach((c) => {
-        translatedAll.push({
-          start: c.start,
-          end: c.end,
-          original: c.text,
-          translated: c.text,
-        });
-      });
+      return batch.map((c, idx) => ({
+        start: c.start,
+        end: c.end,
+        original: c.text,
+        translated: String(parsed![idx] || c.text),
+      }));
+    }
+    return batch.map((c) => ({
+      start: c.start,
+      end: c.end,
+      original: c.text,
+      translated: c.text,
+    }));
+  };
+
+  // Run up to 3 batches in parallel for high speed on 30-60 min videos
+  const translatedAll: SubtitleCue[] = [];
+  const CONCURRENCY = 3;
+  for (let i = 0; i < batches.length; i += CONCURRENCY) {
+    const chunk = batches.slice(i, i + CONCURRENCY);
+    const results = await Promise.all(chunk.map(translateSingleBatch));
+    for (const res of results) {
+      translatedAll.push(...res);
     }
   }
 
