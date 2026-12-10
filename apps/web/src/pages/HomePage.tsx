@@ -132,7 +132,7 @@ export default function HomePage() {
             </div>
             <div>
               <span className="font-bold text-lg tracking-tight text-[#FAFAFA]">
-                CineSync
+                Tubgether
               </span>
               <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-[#A1A1AA] border border-white/[0.08]">
                 Watch Party
