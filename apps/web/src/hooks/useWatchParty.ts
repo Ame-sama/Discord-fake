@@ -4,7 +4,6 @@ import type {
   ChatMessage,
   ControlMode,
   FloatingReaction,
-  LiveSubtitleCue,
   RoomMember,
   RoomState,
   SubtitleCue,
@@ -57,10 +56,6 @@ export function useWatchParty({
     FloatingReaction[]
   >([]);
   const [subtitles, setSubtitles] = useState<SubtitleCue[]>([]);
-  const [liveSubtitle, setLiveSubtitle] = useState<LiveSubtitleCue | null>(
-    null
-  );
-  const liveSubTimerRef = useRef<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<SyncMetrics>({
     lastDriftMs: 0,
@@ -247,16 +242,6 @@ export function useWatchParty({
         }
       }
     );
-
-    socket.on("subtitle_live_cue", (cue: LiveSubtitleCue) => {
-      setLiveSubtitle(cue);
-      if (liveSubTimerRef.current) {
-        window.clearTimeout(liveSubTimerRef.current);
-      }
-      liveSubTimerRef.current = window.setTimeout(() => {
-        setLiveSubtitle(null);
-      }, 5000);
-    });
 
     return () => {
       socket.disconnect();
@@ -461,13 +446,6 @@ export function useWatchParty({
     [isHost, roomId]
   );
 
-  const sendLiveSubtitle = useCallback(
-    (text: string, targetLang: string) => {
-      socketRef.current?.emit("subtitle_live", { roomId, text, targetLang });
-    },
-    [roomId]
-  );
-
   return {
     socket: socketInstance,
     connected,
@@ -483,7 +461,6 @@ export function useWatchParty({
     typingNicknames: Object.values(typingUsers),
     floatingReactions,
     subtitles,
-    liveSubtitle,
     metrics,
     notice,
     sendSyncAction,
@@ -495,6 +472,5 @@ export function useWatchParty({
     sendReaction,
     submitRoomPassword,
     transferHost,
-    sendLiveSubtitle,
   };
 }

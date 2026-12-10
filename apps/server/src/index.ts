@@ -15,7 +15,6 @@ import {
   generateSubtitlesWithGeminiVideo,
   parseSrtOrVtt,
   translateCuesWithGemini,
-  translateSingleLineWithGemini,
 } from "./services/subtitleService.js";
 
 dotenv.config();
@@ -548,31 +547,6 @@ io.on("connection", (socket) => {
       xPercent: Math.floor(15 + Math.random() * 70),
     });
   });
-
-  socket.on(
-    "subtitle_live",
-    async (payload: { roomId: string; text: string; targetLang?: string }) => {
-      const text = payload.text?.trim();
-      if (!text) return;
-      const member = roomStore.getMember(payload.roomId, socket.id);
-      if (!member) return;
-
-      const targetLang = payload.targetLang || "vi";
-      const { translated, provider } = await translateSingleLineWithGemini(
-        text,
-        targetLang
-      );
-
-      io.to(payload.roomId).emit("subtitle_live_cue", {
-        original: text,
-        translated,
-        targetLang,
-        provider,
-        sender: member.nickname,
-        createdAt: Date.now(),
-      });
-    }
-  );
 
   // WebRTC Voice Chat Signaling
   socket.on(

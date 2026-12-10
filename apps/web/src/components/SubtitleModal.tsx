@@ -4,8 +4,6 @@ import {
   Subtitles,
   Sparkles,
   Upload,
-  Mic,
-  MicOff,
   Loader2,
   AlertCircle,
   CheckCircle2,
@@ -22,13 +20,9 @@ interface SubtitleModalProps {
   bilingual: boolean;
   targetLang: string;
   cueCount: number;
-  liveSpeechActive: boolean;
-  liveSpeechLang: string;
   onToggleEnabled: () => void;
   onToggleBilingual: () => void;
   onChangeTargetLang: (lang: string) => void;
-  onChangeLiveSpeechLang: (lang: string) => void;
-  onToggleLiveSpeech: () => void;
 }
 
 const TARGET_LANGUAGES = [
@@ -37,14 +31,6 @@ const TARGET_LANGUAGES = [
   { code: "ja", label: "日本語 (Nhật)" },
   { code: "ko", label: "한국어 (Hàn)" },
   { code: "zh", label: "中文 (Trung)" },
-];
-
-const SPEECH_RECOG_LANGS = [
-  { code: "en-US", label: "English (US)" },
-  { code: "vi-VN", label: "Tiếng Việt" },
-  { code: "ja-JP", label: "日本語 (Nhật)" },
-  { code: "zh-CN", label: "中文 (Trung)" },
-  { code: "ko-KR", label: "한국어 (Hàn)" },
 ];
 
 export function SubtitleModal({
@@ -56,13 +42,9 @@ export function SubtitleModal({
   bilingual,
   targetLang,
   cueCount,
-  liveSpeechActive,
-  liveSpeechLang,
   onToggleEnabled,
   onToggleBilingual,
   onChangeTargetLang,
-  onChangeLiveSpeechLang,
-  onToggleLiveSpeech,
 }: SubtitleModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [loadingYt, setLoadingYt] = useState(false);
@@ -284,7 +266,7 @@ export function SubtitleModal({
           >
             {loadingYt && <Loader2 className="w-4 h-4 animate-spin" />}
             {videoType === "bilibili"
-              ? "Bilibili dùng mục 2 (.srt/.vtt) hoặc mục 3 (Live AI)"
+              ? "Bilibili sử dụng mục 2 (Tải file .srt/.vtt)"
               : loadingYt
               ? "AI đang nghe video & dịch phụ đề..."
               : "Tạo & dịch phụ đề AI cho video này"}
@@ -316,54 +298,6 @@ export function SubtitleModal({
           >
             {loadingFile && <Loader2 className="w-4 h-4 animate-spin" />}
             {loadingFile ? "Đang dịch file phụ đề..." : "Chọn file .srt hoặc .vtt"}
-          </button>
-        </div>
-
-        {/* Source 3: Live Speech-to-Text + AI Translate */}
-        <div className="p-4 rounded-xl bg-[#111114] border border-white/[0.07] space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-[#FAFAFA] flex items-center gap-1.5">
-              <Mic className="w-4 h-4 text-emerald-400" />
-              3. Dịch giọng nói trực tiếp (Live AI)
-            </span>
-            <select
-              aria-label="Ngôn ngữ giọng nói đầu vào"
-              value={liveSpeechLang}
-              onChange={(e) => onChangeLiveSpeechLang(e.target.value)}
-              className="px-2 py-1 rounded-md bg-[#18181B] border border-white/[0.1] text-[11px] text-[#FAFAFA]"
-            >
-              {SPEECH_RECOG_LANGS.map((l) => (
-                <option key={l.code} value={l.code}>
-                  Nghe: {l.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <p className="text-[11px] text-[#A1A1AA]">
-            Nghe âm thanh qua Micro theo thời gian thực, dịch tức thì bằng
-            Gemini AI và phát phụ đề lên màn hình cả phòng (hỗ trợ YouTube,
-            Bilibili & MP4).
-          </p>
-          <button
-            type="button"
-            onClick={onToggleLiveSpeech}
-            className={`w-full min-h-[40px] rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer ${
-              liveSpeechActive
-                ? "bg-rose-600 hover:bg-rose-500 text-white"
-                : "bg-emerald-600 hover:bg-emerald-500 text-white"
-            }`}
-          >
-            {liveSpeechActive ? (
-              <>
-                <MicOff className="w-4 h-4" />
-                Dừng nhận diện giọng nói Live
-              </>
-            ) : (
-              <>
-                <Mic className="w-4 h-4" />
-                Bắt đầu dịch giọng nói Live
-              </>
-            )}
           </button>
         </div>
       </div>

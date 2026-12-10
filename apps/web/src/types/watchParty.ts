@@ -51,15 +51,6 @@ export interface SubtitleCue {
   translated: string;
 }
 
-export interface LiveSubtitleCue {
-  original: string;
-  translated: string;
-  targetLang: string;
-  provider?: string;
-  sender?: string;
-  createdAt: number;
-}
-
 export interface RoomState {
   roomId: string;
   roomName: string;
