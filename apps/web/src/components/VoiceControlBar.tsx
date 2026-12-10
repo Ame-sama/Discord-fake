@@ -71,24 +71,25 @@ export function VoiceControlBar({
 
   return (
     <div ref={containerRef} className="relative flex items-center gap-1.5">
-      {/* Split Mic Pill (Always available: pre-mute before joining or mute while in voice) */}
+      {/* Split Mic Pill */}
       <div
-        className={`flex items-center rounded-lg overflow-hidden transition ${
+        className={`flex items-center rounded-xl border overflow-hidden transition ${
           isMuted
-            ? "bg-[#383A40] text-[#FA777C]"
-            : "bg-[#2B2D31] text-[#DBDEE1]"
+            ? "bg-rose-500/15 border-rose-500/30 text-rose-400"
+            : "bg-[#18181B] border-white/[0.08] text-[#FAFAFA]"
         }`}
       >
         <button
           type="button"
+          aria-label={isMuted ? "Bật Mic của tôi" : "Tắt Mic của tôi"}
           onClick={onToggleMute}
           className="p-2 hover:bg-white/10 transition cursor-pointer"
           title={isMuted ? "Bật Mic của tôi" : "Tắt Mic của tôi"}
         >
           {isMuted ? (
-            <MicOff className="w-4 h-4 text-[#FA777C]" />
+            <MicOff className="w-4 h-4 text-rose-400" />
           ) : (
-            <Mic className="w-4 h-4 text-[#23A55A]" />
+            <Mic className="w-4 h-4 text-emerald-400" />
           )}
         </button>
 
@@ -96,28 +97,28 @@ export function VoiceControlBar({
 
         <button
           type="button"
+          aria-label="Tùy chọn Micro"
           onClick={() => setOpenMenu((m) => (m === "mic" ? null : "mic"))}
           className="px-1.5 py-2 hover:bg-white/10 transition cursor-pointer"
           title="Tùy chọn Micro"
         >
-          <ChevronDown
-            className={`w-3.5 h-3.5 ${
-              isMuted ? "text-[#FA777C]" : "text-[#B5BAC1]"
-            }`}
-          />
+          <ChevronDown className="w-3.5 h-3.5 text-[#A1A1AA]" />
         </button>
       </div>
 
-      {/* Split Headphone / Room Audio Pill (Discord Style) */}
+      {/* Split Headphone / Room Audio Pill */}
       <div
-        className={`flex items-center rounded-lg overflow-hidden transition ${
+        className={`flex items-center rounded-xl border overflow-hidden transition ${
           isDeafened
-            ? "bg-[#383A40] text-[#FA777C]"
-            : "bg-[#2B2D31] text-[#DBDEE1]"
+            ? "bg-rose-500/15 border-rose-500/30 text-rose-400"
+            : "bg-[#18181B] border-white/[0.08] text-[#FAFAFA]"
         }`}
       >
         <button
           type="button"
+          aria-label={
+            isDeafened ? "Bật lại âm thanh phòng" : "Tắt âm thanh cả phòng"
+          }
           onClick={onToggleDeafen}
           className="p-2 hover:bg-white/10 transition cursor-pointer"
           title={
@@ -127,9 +128,9 @@ export function VoiceControlBar({
           }
         >
           {isDeafened ? (
-            <HeadphoneOff className="w-4 h-4 text-[#FA777C]" />
+            <HeadphoneOff className="w-4 h-4 text-rose-400" />
           ) : (
-            <Headphones className="w-4 h-4 text-[#DBDEE1]" />
+            <Headphones className="w-4 h-4 text-[#FAFAFA]" />
           )}
         </button>
 
@@ -137,21 +138,18 @@ export function VoiceControlBar({
 
         <button
           type="button"
+          aria-label="Tùy chọn âm thanh phòng"
           onClick={() => setOpenMenu((m) => (m === "deafen" ? null : "deafen"))}
           className="px-1.5 py-2 hover:bg-white/10 transition cursor-pointer"
-          title="Tùy chọn âm thanh phòng & tắt tiếng từng người"
+          title="Tùy chọn âm thanh phòng & chỉnh âm lượng từng người"
         >
-          <ChevronDown
-            className={`w-3.5 h-3.5 ${
-              isDeafened ? "text-[#FA777C]" : "text-[#B5BAC1]"
-            }`}
-          />
+          <ChevronDown className="w-3.5 h-3.5 text-[#A1A1AA]" />
         </button>
       </div>
 
       {/* Mic Popover Menu */}
       {openMenu === "mic" && (
-        <div className="absolute bottom-11 left-0 w-56 bg-[#111214] border border-[#2B2D31] rounded-lg shadow-2xl p-2 z-50 space-y-1.5 text-xs">
+        <div className="absolute bottom-11 right-0 w-56 bg-[#18181B] border border-white/[0.1] rounded-xl shadow-2xl p-2 z-50 space-y-1.5 text-xs">
           <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-[#949BA4]">
             Thiết bị Micro
           </div>
@@ -213,7 +211,7 @@ export function VoiceControlBar({
 
       {/* Room Audio / Per-user Volume & Mute Popover Menu */}
       {openMenu === "deafen" && (
-        <div className="absolute bottom-11 left-0 w-60 bg-[#111214] border border-[#2B2D31] rounded-lg shadow-2xl p-2 z-50 space-y-1.5 text-xs">
+        <div className="absolute bottom-11 right-0 w-60 bg-[#18181B] border border-white/[0.1] rounded-xl shadow-2xl p-2 z-50 space-y-1.5 text-xs">
           <button
             type="button"
             onClick={() => {

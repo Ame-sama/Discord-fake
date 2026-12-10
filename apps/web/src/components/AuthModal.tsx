@@ -263,12 +263,12 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[450px] bg-[#22242A] border border-white/[0.08] rounded-2xl p-6 shadow-2xl space-y-5 relative max-h-[92vh] overflow-y-auto animate-modal-in">
+      <div className="w-full max-w-[450px] bg-[#18181B] border border-white/[0.08] rounded-2xl p-6 shadow-2xl space-y-5 relative max-h-[92vh] overflow-y-auto animate-modal-in">
         <button
           type="button"
           onClick={onClose}
           aria-label="Đóng hộp thoại"
-          className="absolute top-4 right-4 w-9 h-9 rounded-lg flex items-center justify-center text-[#A1A7B3] hover:text-[#F3F4F6] hover:bg-white/[0.06] transition cursor-pointer"
+          className="absolute top-4 right-4 w-9 h-9 rounded-lg flex items-center justify-center text-[#A1A1AA] hover:text-[#FAFAFA] hover:bg-white/[0.06] transition cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -276,52 +276,52 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
         {/* Header */}
         {mode === "verify" ? (
           <div className="text-center space-y-2 pt-1">
-            <div className="w-12 h-12 rounded-2xl bg-[#5865F2]/15 border border-[#5865F2]/30 text-[#818CF8] flex items-center justify-center mx-auto">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
               <MailCheck className="w-6 h-6" aria-hidden="true" />
             </div>
             <h3
               id="auth-modal-title"
-              className="text-xl font-bold text-[#F3F4F6]"
+              className="text-xl font-bold text-[#FAFAFA]"
             >
               Xác nhận địa chỉ Email
             </h3>
-            <p className="text-xs text-[#A1A7B3] leading-relaxed">
+            <p className="text-xs text-[#A1A1AA] leading-relaxed">
               Nhập mã OTP 6 chữ số đã được gửi tới{" "}
-              <strong className="text-[#F3F4F6]">{verifyEmail}</strong>
+              <strong className="text-[#FAFAFA]">{verifyEmail}</strong>
             </p>
           </div>
         ) : (
           <div className="space-y-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#5865F2] flex items-center justify-center text-white shadow-lg shadow-[#5865F2]/25">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 to-amber-500 flex items-center justify-center text-white shadow-lg shadow-rose-500/25">
                 <Tv className="w-5 h-5" aria-hidden="true" />
               </div>
               <div>
                 <h3
                   id="auth-modal-title"
-                  className="text-lg font-bold text-[#F3F4F6]"
+                  className="text-lg font-bold text-[#FAFAFA]"
                 >
                   {mode === "login"
                     ? "Chào mừng trở lại"
                     : "Tạo tài khoản mới"}
                 </h3>
-                <p className="text-xs text-[#A1A7B3]">
+                <p className="text-xs text-[#A1A1AA]">
                   {mode === "login"
-                    ? "Đăng nhập để tiếp tục vào phòng xem chung."
+                    ? "Đăng nhập để tiếp tục vào phòng chiếu chung."
                     : "Xác thực qua email để bảo vệ tài khoản của bạn."}
                 </p>
               </div>
             </div>
 
             {/* Segmented Mode Tabs */}
-            <div className="grid grid-cols-2 p-1 rounded-xl bg-[#16181C] border border-white/[0.06]">
+            <div className="grid grid-cols-2 p-1 rounded-xl bg-[#09090B] border border-white/[0.06]">
               <button
                 type="button"
                 onClick={() => switchMode("login")}
                 className={`py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   mode === "login"
-                    ? "bg-[#2A2D35] text-[#F3F4F6] shadow-sm"
-                    : "text-[#A1A7B3] hover:text-[#F3F4F6]"
+                    ? "bg-[#27272A] text-[#FAFAFA] shadow-sm"
+                    : "text-[#A1A1AA] hover:text-[#FAFAFA]"
                 }`}
               >
                 Đăng nhập
@@ -331,8 +331,8 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                 onClick={() => switchMode("register")}
                 className={`py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
                   mode === "register"
-                    ? "bg-[#2A2D35] text-[#F3F4F6] shadow-sm"
-                    : "text-[#A1A7B3] hover:text-[#F3F4F6]"
+                    ? "bg-[#27272A] text-[#FAFAFA] shadow-sm"
+                    : "text-[#A1A1AA] hover:text-[#FAFAFA]"
                 }`}
               >
                 Đăng ký
@@ -399,7 +399,7 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
               <button
                 type="submit"
                 disabled={loading || otpCode.length < 6}
-                className="w-full min-h-[44px] rounded-xl bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
+                className="w-full min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
                 {loading ? "Đang xác nhận..." : "Xác nhận & Đăng nhập"}
@@ -609,7 +609,7 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
               <button
                 type="submit"
                 disabled={loading || passwordMismatch}
-                className="w-full min-h-[44px] rounded-xl bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-lg shadow-[#5865F2]/20 transition cursor-pointer"
+                className="w-full min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-lg shadow-rose-500/20 transition cursor-pointer"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
                 {loading

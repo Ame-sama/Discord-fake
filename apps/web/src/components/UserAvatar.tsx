@@ -1,10 +1,10 @@
 const AVATAR_COLORS = [
-  "bg-[#5865F2]",
-  "bg-[#23A55A]",
-  "bg-[#F0B232]",
-  "bg-[#EB459E]",
-  "bg-[#ED4245]",
-  "bg-[#00A8FC]",
+  "bg-rose-600",
+  "bg-amber-600",
+  "bg-emerald-600",
+  "bg-sky-600",
+  "bg-violet-600",
+  "bg-pink-600",
 ];
 
 function hashName(name: string): number {
@@ -35,12 +35,12 @@ export function UserAvatar({ name, size = "md", online }: UserAvatarProps) {
   return (
     <div className="relative shrink-0">
       <div
-        className={`${sizeClasses} ${colorClass} rounded-full flex items-center justify-center font-bold text-white select-none`}
+        className={`${sizeClasses} ${colorClass} rounded-full flex items-center justify-center font-bold text-white select-none ring-1 ring-white/15`}
       >
         {initials}
       </div>
       {online && (
-        <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-[#23A55A] border-2 border-[#232428]" />
+        <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-[#111114]" />
       )}
     </div>
   );
