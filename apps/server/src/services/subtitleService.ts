@@ -21,29 +21,45 @@ const LANG_LABELS: Record<string, string> = {
   zh: "中文 (Chinese)",
 };
 
+const GEMINI_FALLBACK_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-latest",
+  "gemini-3.7-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash",
+];
+
 async function fetchGeminiWithRetry(
   geminiKey: string,
-  payload: Record<string, unknown>,
-  maxRetries = 3
-): Promise<Response> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`;
+  payload: Record<string, unknown>
+): Promise<{ res: Response; modelUsed: string }> {
   let lastRes: Response | null = null;
+  let lastModel = GEMINI_FALLBACK_MODELS[0];
 
-  for (let attempt = 0; attempt < maxRetries; attempt++) {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    lastRes = res;
-    if (res.status !== 503 && res.status !== 429) {
-      return res;
-    }
-    if (attempt < maxRetries - 1) {
-      await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+  for (const model of GEMINI_FALLBACK_MODELS) {
+    lastModel = model;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      lastRes = res;
+      if (res.ok) {
+        return { res, modelUsed: model };
+      }
+      // Rotate to next model on 503 (overload), 429 (quota), or 404 (unavailable)
+      if (res.status !== 503 && res.status !== 429 && res.status !== 404) {
+        return { res, modelUsed: model };
+      }
+      console.warn(`[Gemini] ${model} trả ${res.status}, chuyển sang model dự phòng...`);
+    } catch {
+      // Try next model
     }
   }
-  return lastRes!;
+  return { res: lastRes!, modelUsed: lastModel };
 }
 
 function parseTimestampToSec(ts: string): number {
@@ -383,7 +399,7 @@ export async function translateCuesWithGemini(
         }
       } else if (p === "gemini" && geminiKey) {
         try {
-          const res = await fetchGeminiWithRetry(geminiKey, {
+          const { res, modelUsed } = await fetchGeminiWithRetry(geminiKey, {
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: { responseMimeType: "application/json" },
           });
@@ -397,7 +413,7 @@ export async function translateCuesWithGemini(
               data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
             parsed = extractJsonArray(rawText);
             if (parsed) {
-              usedProvider = "Gemini 3.8 Flash";
+              usedProvider = modelUsed;
               break;
             }
           }
@@ -579,21 +595,22 @@ export async function generateSubtitlesWithGeminiVideo(
   parts.push({ text: prompt });
 
   try {
-    const res = await fetchGeminiWithRetry(geminiKey, {
+    const { res, modelUsed } = await fetchGeminiWithRetry(geminiKey, {
       contents: [{ parts }],
       generationConfig: { responseMimeType: "application/json" },
     });
 
-    if (!res.ok) {
-      const errTxt = await res.text();
-      console.error("[Subtitle] Gemini multimodal error:", res.status, errTxt);
+    if (!res || !res.ok) {
+      const status = res?.status || 503;
+      const errTxt = res ? await res.text() : "No response";
+      console.error("[Subtitle] Gemini multimodal error:", status, errTxt);
       return {
         cues: [],
         provider: "none",
         error:
-          res.status === 503
-            ? "Máy chủ Google Gemini đang quá tải tạm thời (503). Bạn đợi 5–10 giây rồi bấm thử lại nhé!"
-            : `Gemini API từ chối xử lý video (${res.status}).`,
+          status === 503
+            ? "Tất cả các model Gemini đều đang quá tải (503). Vui lòng thử lại sau ít phút hoặc dùng file .srt/.vtt."
+            : `Gemini API từ chối xử lý video (${status}).`,
       };
     }
 
@@ -630,7 +647,7 @@ export async function generateSubtitlesWithGeminiVideo(
 
     return {
       cues,
-      provider: "Gemini 3.8 Flash (Audio-to-Subtitle AI)",
+      provider: `${modelUsed} (Audio-to-Subtitle AI)`,
     };
   } catch (err) {
     console.error("[Subtitle] Lỗi parse phụ đề từ Gemini Video:", err);

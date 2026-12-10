@@ -9,27 +9,40 @@ export interface AiKeyConfig {
   openrouterKey: string;
 }
 
+const GEMINI_TEXT_MODELS = [
+  "gemini-3.8-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-latest",
+  "gemini-3.7-flash",
+  "gemini-3.6-flash",
+  "gemini-3.5-flash",
+];
+
 async function callGeminiText(
   apiKey: string,
   prompt: string
-): Promise<string | null> {
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-      }),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || null;
-  } catch {
-    return null;
+): Promise<{ text: string; model: string } | null> {
+  for (const model of GEMINI_TEXT_MODELS) {
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+        }),
+      });
+      if (!res.ok) continue;
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const out = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+      if (out) return { text: out, model };
+    } catch {
+      // Try next model
+    }
   }
+  return null;
 }
 
 async function callGroqText(
@@ -125,7 +138,7 @@ export async function summarizeRoomChat(
   for (const p of order) {
     if (p === "gemini" && config.geminiKey) {
       const out = await callGeminiText(config.geminiKey, prompt);
-      if (out) return { summary: out, provider: "Gemini 3.8 Flash" };
+      if (out) return { summary: out.text, provider: out.model };
     }
     if (p === "groq" && config.groqKey) {
       const out = await callGroqText(config.groqKey, prompt);
