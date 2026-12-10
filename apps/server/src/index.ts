@@ -75,6 +75,36 @@ app.get("/api/rooms", (_req, res) => {
   });
 });
 
+app.get("/api/tts", async (req, res) => {
+  const text = String(req.query.text || "").trim().slice(0, 200);
+  const lang = String(req.query.lang || "vi").trim().slice(0, 10);
+  if (!text) {
+    res.status(400).end();
+    return;
+  }
+  try {
+    const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
+      lang
+    )}&q=${encodeURIComponent(text)}`;
+    const upstream = await fetch(ttsUrl, {
+      headers: {
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+      },
+    });
+    if (!upstream.ok) {
+      res.status(502).end();
+      return;
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    res.setHeader("Content-Type", "audio/mpeg");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.send(buf);
+  } catch {
+    res.status(502).end();
+  }
+});
+
 function extractAiConfig(req: express.Request): AiKeyConfig {
   const rawProvider = String(req.headers["x-ai-provider"] || "auto")
     .trim()
