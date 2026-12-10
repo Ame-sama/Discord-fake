@@ -466,7 +466,7 @@ export async function translateCuesWithGemini(
   }
 
   return {
-    cues: translatedAll,
+    cues: splitLongCues(translatedAll),
     provider: usedProvider || "Original Fallback",
   };
 }
@@ -513,6 +513,63 @@ export async function translateSingleLineWithGemini(
   return { translated: clean, provider: "Original" };
 }
 
+function splitLongCues(cues: SubtitleCue[], maxChars = 70): SubtitleCue[] {
+  const result: SubtitleCue[] = [];
+
+  for (const cue of cues) {
+    const text = cue.translated.trim();
+    const duration = cue.end - cue.start;
+    if (text.length <= maxChars || duration <= 1.5) {
+      result.push(cue);
+      continue;
+    }
+
+    // Split text into balanced chunks of <= maxChars at word/punctuation boundaries
+    const words = text.split(/\s+/);
+    const chunks: string[] = [];
+    let current = "";
+
+    for (const w of words) {
+      const candidate = current ? `${current} ${w}` : w;
+      if (candidate.length > maxChars && current) {
+        chunks.push(current);
+        current = w;
+      } else {
+        current = candidate;
+        // Prefer breaking after comma/period/semicolon if chunk is already decent length
+        if (/[.,;!?]$/.test(w) && current.length >= maxChars * 0.55) {
+          chunks.push(current);
+          current = "";
+        }
+      }
+    }
+    if (current) chunks.push(current);
+
+    if (chunks.length <= 1) {
+      result.push(cue);
+      continue;
+    }
+
+    const totalChars = chunks.reduce((sum, ch) => sum + ch.length, 0) || 1;
+    let cursor = cue.start;
+
+    chunks.forEach((chunk, idx) => {
+      const share = (chunk.length / totalChars) * duration;
+      const nextEnd =
+        idx === chunks.length - 1 ? cue.end : Number((cursor + share).toFixed(2));
+      result.push({
+        start: Number(cursor.toFixed(2)),
+        end: nextEnd,
+        original: idx === 0 ? cue.original : "",
+        translated: chunk,
+      });
+      cursor = nextEnd;
+    });
+  }
+
+  return result;
+}
+
 function toSeconds(val: string | number): number {
   if (typeof val === "number") return Number.isFinite(val) ? val : 0;
   return parseTimestampToSec(String(val));
@@ -545,7 +602,7 @@ export async function generateSubtitlesWithGeminiVideo(
   }
 
   const langName = LANG_LABELS[targetLang] || targetLang;
-  const prompt = `Listen carefully to the speech in this video and generate accurate timed subtitles. Translate each spoken sentence naturally into ${langName}. Return ONLY a JSON array of objects with keys: "start" (string "MM:SS" or seconds), "end" (string "MM:SS" or seconds), "original" (original spoken text), "translated" (translated text in ${langName}).`;
+  const prompt = `Listen carefully to the speech in this video and generate short, natural movie-style subtitles (keep each segment 2 to 4 seconds long, max 12 words per line — split long sentences into short consecutive segments). Translate naturally into ${langName}. Return ONLY a JSON array of objects with keys: "start" (string "MM:SS" or seconds), "end" (string "MM:SS" or seconds), "original" (short original phrase), "translated" (short translated phrase in ${langName}).`;
 
   const parts: Array<Record<string, unknown>> = [];
 
@@ -646,7 +703,7 @@ export async function generateSubtitlesWithGeminiVideo(
       .filter((c) => c.translated && c.end > c.start);
 
     return {
-      cues,
+      cues: splitLongCues(cues),
       provider: `${modelUsed} (Audio-to-Subtitle AI)`,
     };
   } catch (err) {
