@@ -182,7 +182,15 @@ app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
     }
   }
 
-  // 2. No captions found (or direct MP4) -> Gemini 3.8 Flash listens & transcribes + translates!
+  // 2. No captions found (or direct MP4) -> Only Gemini can listen directly to video/audio
+  if (aiConfig.provider === "groq" || aiConfig.provider === "openrouter") {
+    res.status(400).json({
+      error:
+        "Video này không có sẵn phụ đề gốc trên YouTube. Model Groq / OpenRouter chỉ dịch được văn bản (không nghe trực tiếp luồng video). Bạn hãy chuyển sang 'Tự động' hoặc 'Gemini', hoặc tải file .srt/.vtt lên nhé!",
+    });
+    return;
+  }
+
   const aiResult = await generateSubtitlesWithGeminiVideo(
     room.videoState.videoUrl,
     room.videoState.videoType,

@@ -85,6 +85,46 @@ export function parseSrtOrVtt(raw: string): RawCue[] {
   return cues;
 }
 
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/g, "'")
+    .replace(/\n+/g, " ")
+    .trim();
+}
+
+function parseYouTubeXml(xml: string): RawCue[] {
+  const cues: RawCue[] = [];
+  // Format 1: <text start="1.23" dur="2.34">Hello</text>
+  const textRegex = /<text\s+start="([\d.]+)"(?:\s+dur="([\d.]+)")?[^>]*>([\s\S]*?)<\/text>/g;
+  let match: RegExpExecArray | null;
+  while ((match = textRegex.exec(xml)) !== null) {
+    const start = parseFloat(match[1]);
+    const dur = match[2] ? parseFloat(match[2]) : 2.5;
+    const text = decodeHtmlEntities(match[3].replace(/<[^>]+>/g, ""));
+    if (text && !Number.isNaN(start)) {
+      cues.push({ start, end: start + dur, text });
+    }
+  }
+  if (cues.length > 0) return cues;
+
+  // Format 2: <p t="1230" d="2340">...</p> (srv3)
+  const pRegex = /<p\s+t="(\d+)"(?:\s+d="(\d+)")?[^>]*>([\s\S]*?)<\/p>/g;
+  while ((match = pRegex.exec(xml)) !== null) {
+    const start = parseInt(match[1], 10) / 1000;
+    const dur = match[2] ? parseInt(match[2], 10) / 1000 : 2.5;
+    const text = decodeHtmlEntities(match[3].replace(/<[^>]+>/g, ""));
+    if (text && !Number.isNaN(start)) {
+      cues.push({ start, end: start + dur, text });
+    }
+  }
+  return cues;
+}
+
 export async function fetchYouTubeCaptions(videoId: string): Promise<RawCue[]> {
   try {
     let tracks: Array<{
@@ -93,43 +133,56 @@ export async function fetchYouTubeCaptions(videoId: string): Promise<RawCue[]> {
       kind?: string;
     }> = [];
 
-    // 1. Try YouTube InnerTube player API (works reliably from cloud IPs like Render)
-    try {
-      const ytRes = await fetch(
-        "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            videoId,
-            context: {
-              client: {
-                clientName: "ANDROID",
-                clientVersion: "19.09.37",
-                androidSdkVersion: 30,
-                hl: "en",
-              },
-            },
-          }),
-        }
-      );
-      if (ytRes.ok) {
-        const ytJson = (await ytRes.json()) as {
-          captions?: {
-            playerCaptionsTracklistRenderer?: {
-              captionTracks?: Array<{
-                baseUrl: string;
-                languageCode: string;
-                kind?: string;
-              }>;
+    // 1. Try YouTube InnerTube player API (IOS then ANDROID)
+    const clients = [
+      {
+        clientName: "IOS",
+        clientVersion: "19.29.1",
+        deviceMake: "Apple",
+        deviceModel: "iPhone16,2",
+        hl: "en",
+      },
+      {
+        clientName: "ANDROID",
+        clientVersion: "19.09.37",
+        androidSdkVersion: 30,
+        hl: "en",
+      },
+    ];
+
+    for (const client of clients) {
+      if (tracks.length > 0) break;
+      try {
+        const ytRes = await fetch(
+          "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              videoId,
+              context: { client },
+            }),
+          }
+        );
+        if (ytRes.ok) {
+          const ytJson = (await ytRes.json()) as {
+            captions?: {
+              playerCaptionsTracklistRenderer?: {
+                captionTracks?: Array<{
+                  baseUrl: string;
+                  languageCode: string;
+                  kind?: string;
+                }>;
+              };
             };
           };
-        };
-        tracks =
-          ytJson.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+          tracks =
+            ytJson.captions?.playerCaptionsTracklistRenderer?.captionTracks ||
+            [];
+        }
+      } catch {
+        // Try next client
       }
-    } catch {
-      // Fallback to HTML scrape below
     }
 
     // 2. Fallback: scrape watch page HTML
@@ -175,11 +228,22 @@ export async function fetchYouTubeCaptions(videoId: string): Promise<RawCue[]> {
       tracks.find((t) => t.languageCode === "en") ||
       tracks[0];
 
-    const jsonUrl = `${preferred.baseUrl}&fmt=json3`;
-    const capRes = await fetch(jsonUrl);
-    if (!capRes.ok) return [];
+    // Try XML first (most reliable), then json3 safely
+    const xmlRes = await fetch(preferred.baseUrl);
+    if (xmlRes.ok) {
+      const xmlText = await xmlRes.text();
+      if (xmlText) {
+        const xmlCues = parseYouTubeXml(xmlText);
+        if (xmlCues.length > 0) return xmlCues;
+      }
+    }
 
-    const capJson = (await capRes.json()) as {
+    const capRes = await fetch(`${preferred.baseUrl}&fmt=json3`);
+    if (!capRes.ok) return [];
+    const rawBody = await capRes.text();
+    if (!rawBody) return [];
+
+    const capJson = JSON.parse(rawBody) as {
       events?: Array<{
         tStartMs?: number;
         dDurationMs?: number;
