@@ -913,7 +913,7 @@ export default function RoomPage() {
           {/* Tab 3: AI Assistant */}
           {activeTab === "ai" && (
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              {/* BYOK & Model Settings Card */}
+              {/* BYOK & Model Settings Card (Host only) */}
               <div className="p-4 rounded-2xl bg-[#18181B] border border-white/[0.08] flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-[#FAFAFA] flex items-center gap-1.5">
@@ -921,18 +921,27 @@ export default function RoomPage() {
                     API Key & Model AI
                   </div>
                   <p className="text-[11px] text-[#A1A1AA] truncate mt-0.5">
-                    {hasCustomKey
+                    {!isHost
+                      ? "Chỉ chủ phòng mới được chỉnh sửa API Key"
+                      : hasCustomKey
                       ? "Đang ưu tiên dùng Key cá nhân của bạn"
                       : "Đang dùng Key mặc định (Gemini / Groq / OpenRouter)"}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setAiSettingsOpen(true)}
-                  className="px-3 py-1.5 rounded-lg bg-[#27272A] hover:bg-[#3F3F46] text-xs font-semibold text-[#FAFAFA] shrink-0 cursor-pointer"
-                >
-                  Cài đặt
-                </button>
+                {isHost ? (
+                  <button
+                    type="button"
+                    onClick={() => setAiSettingsOpen(true)}
+                    className="px-3 py-1.5 rounded-lg bg-[#27272A] hover:bg-[#3F3F46] text-xs font-semibold text-[#FAFAFA] shrink-0 cursor-pointer"
+                  >
+                    Cài đặt
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#09090B] border border-white/[0.06] text-[11px] text-[#A1A1AA] shrink-0">
+                    <Lock className="w-3 h-3 text-amber-400" />
+                    Chỉ Host
+                  </span>
+                )}
               </div>
 
               <div className="p-4 rounded-2xl bg-[#18181B] border border-white/[0.08] space-y-3">
@@ -1010,7 +1019,7 @@ export default function RoomPage() {
       />
 
       <AiSettingsModal
-        isOpen={aiSettingsOpen}
+        isOpen={isHost && aiSettingsOpen}
         onClose={() => setAiSettingsOpen(false)}
         onSaved={() => setHasCustomKey(hasAnyCustomKey(loadUserAiConfig()))}
       />
