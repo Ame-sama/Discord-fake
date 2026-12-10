@@ -12,6 +12,7 @@ import { MessageModel } from "./models/Message.js";
 import { summarizeRoomChat } from "./services/aiClient.js";
 import {
   fetchYouTubeCaptions,
+  generateSubtitlesWithGeminiVideo,
   parseSrtOrVtt,
   translateCuesWithGemini,
   translateSingleLineWithGemini,
@@ -89,32 +90,54 @@ app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
     res.status(404).json({ error: "Không tìm thấy phòng đang hoạt động." });
     return;
   }
-  if (room.videoState.videoType !== "youtube") {
+
+  // 1. If YouTube, try fast official captions first
+  if (room.videoState.videoType === "youtube") {
+    const rawCues = await fetchYouTubeCaptions(room.videoState.videoIdOrSrc);
+    if (rawCues.length > 0) {
+      const { cues, provider } = await translateCuesWithGemini(
+        rawCues,
+        targetLang
+      );
+      room.subtitles = cues;
+      room.subtitleLang = targetLang;
+      io.to(roomId).emit("subtitles_updated", { cues, targetLang, provider });
+      res.json({ count: cues.length, targetLang, provider });
+      return;
+    }
+  }
+
+  // 2. No captions found (or direct MP4) -> Gemini 3.8 Flash listens & transcribes + translates!
+  const aiResult = await generateSubtitlesWithGeminiVideo(
+    room.videoState.videoUrl,
+    room.videoState.videoType,
+    room.videoState.videoIdOrSrc,
+    targetLang
+  );
+
+  if (aiResult.cues.length === 0) {
     res.status(400).json({
-      error: "Video hiện tại không phải YouTube. Hãy tải file .srt/.vtt hoặc bật Mic nhận diện giọng nói.",
+      error:
+        aiResult.error ||
+        "Không thể tự động tạo phụ đề cho video này. Hãy dùng mục 2 (.srt/.vtt) hoặc mục 3 (Dịch giọng nói Live).",
     });
     return;
   }
 
-  const rawCues = await fetchYouTubeCaptions(room.videoState.videoIdOrSrc);
-  if (rawCues.length === 0) {
-    res.status(404).json({
-      error: "Video YouTube này không có phụ đề gốc. Bạn có thể tải file .srt/.vtt hoặc dùng Live Speech AI!",
-    });
-    return;
-  }
-
-  const { cues, provider } = await translateCuesWithGemini(rawCues, targetLang);
-  room.subtitles = cues;
+  room.subtitles = aiResult.cues;
   room.subtitleLang = targetLang;
 
   io.to(roomId).emit("subtitles_updated", {
-    cues,
+    cues: aiResult.cues,
     targetLang,
-    provider,
+    provider: aiResult.provider,
   });
 
-  res.json({ count: cues.length, targetLang, provider });
+  res.json({
+    count: aiResult.cues.length,
+    targetLang,
+    provider: aiResult.provider,
+  });
 });
 
 app.post("/api/rooms/:roomId/subtitles/upload", async (req, res) => {

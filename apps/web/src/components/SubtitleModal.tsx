@@ -264,28 +264,30 @@ export function SubtitleModal({
           </div>
         </div>
 
-        {/* Source 1: Auto YouTube */}
+        {/* Source 1: Auto AI Transcribe & Translate (YouTube & MP4) */}
         <div className="p-4 rounded-xl bg-[#111114] border border-white/[0.07] space-y-2.5">
           <div className="text-xs font-bold text-[#FAFAFA] flex items-center gap-1.5">
             <Sparkles className="w-4 h-4 text-rose-400" />
-            1. Tự động lấy & dịch phụ đề YouTube
+            1. AI tự động nghe, tạo & dịch phụ đề (YouTube & MP4)
           </div>
           <p className="text-[11px] text-[#A1A1AA]">
-            Tự động trích xuất phụ đề video YouTube và dịch bằng Gemini 3.8
-            Flash cho cả phòng.
+            Nếu video có sẵn phụ đề sẽ dịch ngay; nếu{" "}
+            <strong className="text-[#FAFAFA]">video không có phụ đề</strong>,
+            Gemini 3.8 Flash sẽ tự nghe lời thoại, tạo mốc thời gian và dịch
+            cho cả phòng.
           </p>
           <button
             type="button"
-            disabled={loadingYt || videoType !== "youtube"}
+            disabled={loadingYt || videoType === "bilibili"}
             onClick={handleFetchYouTube}
             className="w-full min-h-[40px] rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-45 text-white text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
           >
             {loadingYt && <Loader2 className="w-4 h-4 animate-spin" />}
-            {videoType === "youtube"
-              ? loadingYt
-                ? "Đang lấy & dịch bằng Gemini..."
-                : "Tạo phụ đề AI cho video YouTube này"
-              : "Chỉ khả dụng khi đang phát link YouTube"}
+            {videoType === "bilibili"
+              ? "Bilibili dùng mục 2 (.srt/.vtt) hoặc mục 3 (Live AI)"
+              : loadingYt
+              ? "AI đang nghe video & dịch phụ đề..."
+              : "Tạo & dịch phụ đề AI cho video này"}
           </button>
         </div>
 

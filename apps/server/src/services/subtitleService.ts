@@ -261,3 +261,148 @@ export async function translateSingleLineWithGemini(
 
   return { translated: clean, provider: "Original" };
 }
+
+function toSeconds(val: string | number): number {
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  return parseTimestampToSec(String(val));
+}
+
+export async function generateSubtitlesWithGeminiVideo(
+  videoUrl: string,
+  videoType: "youtube" | "html5" | "bilibili",
+  videoIdOrSrc: string,
+  targetLang: string
+): Promise<{ cues: SubtitleCue[]; provider: string; error?: string }> {
+  const geminiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!geminiKey) {
+    return {
+      cues: [],
+      provider: "none",
+      error: "Chưa cấu hình GEMINI_API_KEY trên server.",
+    };
+  }
+
+  if (videoType === "bilibili") {
+    return {
+      cues: [],
+      provider: "none",
+      error:
+        "Bilibili không cho phép server đọc trực tiếp luồng video. Bạn hãy dùng mục 2 (Tải .srt/.vtt) hoặc mục 3 (Dịch giọng nói Live) nhé!",
+    };
+  }
+
+  const langName = LANG_LABELS[targetLang] || targetLang;
+  const prompt = `Listen carefully to the speech in this video and generate accurate timed subtitles. Translate each spoken sentence naturally into ${langName}. Return ONLY a JSON array of objects with keys: "start" (string "MM:SS" or seconds), "end" (string "MM:SS" or seconds), "original" (original spoken text), "translated" (translated text in ${langName}).`;
+
+  const parts: Array<Record<string, unknown>> = [];
+
+  if (videoType === "youtube") {
+    parts.push({
+      fileData: {
+        fileUri: `https://www.youtube.com/watch?v=${videoIdOrSrc}`,
+      },
+    });
+  } else {
+    // Direct MP4/WebM URL: fetch up to 18MB for inlineData
+    try {
+      const vidRes = await fetch(videoUrl);
+      if (!vidRes.ok) {
+        return {
+          cues: [],
+          provider: "none",
+          error: `Không tải được file video (${vidRes.status}).`,
+        };
+      }
+      const buf = Buffer.from(await vidRes.arrayBuffer());
+      if (buf.byteLength > 18 * 1024 * 1024) {
+        return {
+          cues: [],
+          provider: "none",
+          error:
+            "Video MP4 lớn hơn 18MB nên không gửi trực tiếp qua API được. Hãy dùng mục 2 (.srt/.vtt) hoặc mục 3 (Live AI).",
+        };
+      }
+      const mimeType =
+        vidRes.headers.get("content-type")?.split(";")[0] || "video/mp4";
+      parts.push({
+        inlineData: {
+          mimeType,
+          data: buf.toString("base64"),
+        },
+      });
+    } catch {
+      return {
+        cues: [],
+        provider: "none",
+        error: "Không thể truy cập link video MP4 này từ server.",
+      };
+    }
+  }
+
+  parts.push({ text: prompt });
+
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${geminiKey}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts }],
+        generationConfig: { responseMimeType: "application/json" },
+      }),
+    });
+
+    if (!res.ok) {
+      const errTxt = await res.text();
+      console.error("[Subtitle] Gemini multimodal error:", res.status, errTxt);
+      return {
+        cues: [],
+        provider: "none",
+        error: `Gemini API từ chối xử lý video (${res.status}).`,
+      };
+    }
+
+    const data = (await res.json()) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
+    };
+    const rawText =
+      data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+    const parsed = JSON.parse(rawText) as Array<{
+      start: string | number;
+      end: string | number;
+      original: string;
+      translated: string;
+    }>;
+
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      return {
+        cues: [],
+        provider: "none",
+        error: "AI không phát hiện lời thoại nào trong video này.",
+      };
+    }
+
+    const cues: SubtitleCue[] = parsed
+      .map((item) => ({
+        start: toSeconds(item.start),
+        end: toSeconds(item.end),
+        original: String(item.original || "").trim(),
+        translated: String(item.translated || item.original || "").trim(),
+      }))
+      .filter((c) => c.translated && c.end > c.start);
+
+    return {
+      cues,
+      provider: "Gemini 3.8 Flash (Audio-to-Subtitle AI)",
+    };
+  } catch (err) {
+    console.error("[Subtitle] Lỗi parse phụ đề từ Gemini Video:", err);
+    return {
+      cues: [],
+      provider: "none",
+      error: "Không thể phân tích phản hồi phụ đề từ Gemini AI.",
+    };
+  }
+}
