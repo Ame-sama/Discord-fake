@@ -44,6 +44,22 @@ export interface FloatingReaction {
   xPercent: number;
 }
 
+export interface SubtitleCue {
+  start: number;
+  end: number;
+  original: string;
+  translated: string;
+}
+
+export interface LiveSubtitleCue {
+  original: string;
+  translated: string;
+  targetLang: string;
+  provider?: string;
+  sender?: string;
+  createdAt: number;
+}
+
 export interface RoomState {
   roomId: string;
   roomName: string;
@@ -52,6 +68,8 @@ export interface RoomState {
   videoState: VideoState;
   members: RoomMember[];
   messages: ChatMessage[];
+  subtitles?: SubtitleCue[];
+  subtitleLang?: string;
 }
 
 export interface SyncMetrics {

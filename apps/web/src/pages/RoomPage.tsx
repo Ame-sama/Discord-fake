@@ -24,12 +24,15 @@ import {
   Volume2,
   VolumeX,
   PhoneOff,
+  Subtitles,
 } from "lucide-react";
 import {
   VideoPlayer,
   type VideoPlayerHandle,
 } from "../components/VideoPlayer";
 import { FloatingReactions } from "../components/FloatingReactions";
+import { SubtitleOverlay } from "../components/SubtitleOverlay";
+import { SubtitleModal } from "../components/SubtitleModal";
 import { UserAvatar } from "../components/UserAvatar";
 import { VoiceControlBar } from "../components/VoiceControlBar";
 import { useWatchParty } from "../hooks/useWatchParty";
@@ -91,6 +94,8 @@ export default function RoomPage() {
     messages,
     typingNicknames,
     floatingReactions,
+    subtitles,
+    liveSubtitle,
     metrics,
     notice,
     sendSyncAction,
@@ -102,6 +107,7 @@ export default function RoomPage() {
     sendReaction,
     submitRoomPassword,
     transferHost,
+    sendLiveSubtitle,
   } = useWatchParty({
     roomId,
     roomName: state.roomName,
@@ -139,6 +145,114 @@ export default function RoomPage() {
   const [summaryText, setSummaryText] = useState("");
   const [summaryProvider, setSummaryProvider] = useState("");
   const [summarizing, setSummarizing] = useState(false);
+
+  // AI Subtitle State
+  const [subtitleEnabled, setSubtitleEnabled] = useState(true);
+  const [bilingual, setBilingual] = useState(true);
+  const [targetLang, setTargetLang] = useState("vi");
+  const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
+  const [playerCurrentTime, setPlayerCurrentTime] = useState(0);
+  const [liveSpeechActive, setLiveSpeechActive] = useState(false);
+  const [liveSpeechLang, setLiveSpeechLang] = useState("en-US");
+  const speechRecRef = useRef<{ stop: () => void } | null>(null);
+
+  // Sync subtitle timer (250ms) for YouTube, MP4, and Bilibili
+  useEffect(() => {
+    if (!subtitleEnabled || subtitles.length === 0) return;
+    const timer = window.setInterval(() => {
+      if (videoState.videoType === "bilibili") {
+        setPlayerCurrentTime((t) =>
+          videoState.isPlaying ? t + 0.25 : t
+        );
+      } else {
+        const cur = playerRef.current?.getCurrentTime() ?? 0;
+        setPlayerCurrentTime(cur);
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [subtitleEnabled, subtitles.length, videoState.videoType, videoState.isPlaying]);
+
+  // Live Speech-to-Text + Gemini Translation
+  const toggleLiveSpeech = () => {
+    if (liveSpeechActive) {
+      speechRecRef.current?.stop();
+      speechRecRef.current = null;
+      setLiveSpeechActive(false);
+      return;
+    }
+
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: (ev: {
+          resultIndex: number;
+          results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+        }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: (ev: {
+          resultIndex: number;
+          results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+        }) => void;
+        onerror: () => void;
+        onend: () => void;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+
+    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      alert(
+        "Trình duyệt của bạn chưa hỗ trợ Web Speech API. Hãy dùng Chrome hoặc Edge."
+      );
+      return;
+    }
+
+    const rec = new SpeechRec();
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.lang = liveSpeechLang;
+
+    rec.onresult = (event) => {
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const res = event.results[i];
+        if (res.isFinal) {
+          const text = res[0]?.transcript?.trim();
+          if (text) {
+            sendLiveSubtitle(text, targetLang);
+          }
+        }
+      }
+    };
+
+    rec.onerror = () => {
+      setLiveSpeechActive(false);
+    };
+    rec.onend = () => {
+      setLiveSpeechActive(false);
+    };
+
+    rec.start();
+    speechRecRef.current = rec;
+    setLiveSpeechActive(true);
+    if (!subtitleEnabled) setSubtitleEnabled(true);
+  };
+
+  useEffect(() => {
+    return () => {
+      speechRecRef.current?.stop();
+    };
+  }, []);
 
   const handleSummarize = async () => {
     setSummarizing(true);
@@ -439,6 +553,13 @@ export default function RoomPage() {
               onLocalAction={sendSyncAction}
             />
             <FloatingReactions reactions={floatingReactions} />
+            <SubtitleOverlay
+              enabled={subtitleEnabled}
+              bilingual={bilingual}
+              cues={subtitles}
+              currentTime={playerCurrentTime}
+              liveCue={liveSubtitle}
+            />
           </div>
 
           {/* Cinema Control & Voice Lounge Dock */}
@@ -468,8 +589,27 @@ export default function RoomPage() {
               </span>
             </div>
 
-            {/* Right: Voice Lounge Controls */}
-            <div className="flex items-center gap-2.5 ml-auto">
+            {/* Right: Subtitle AI + Voice Lounge Controls */}
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <button
+                type="button"
+                onClick={() => setSubtitleModalOpen(true)}
+                className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer border ${
+                  subtitleEnabled && (subtitles.length > 0 || liveSpeechActive)
+                    ? "bg-rose-500/15 text-rose-300 border-rose-500/30 hover:bg-rose-500/25"
+                    : "bg-[#18181B] hover:bg-[#27272A] text-[#D4D4D8] border-white/[0.08]"
+                }`}
+                title="Phụ đề dịch bằng AI riêng của web (YouTube, Bilibili, MP4)"
+              >
+                <Subtitles className="w-4 h-4" />
+                <span>Phụ đề AI</span>
+                {(subtitles.length > 0 || liveSpeechActive) && (
+                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-black/35">
+                    {liveSpeechActive ? "LIVE" : subtitles.length}
+                  </span>
+                )}
+              </button>
+
               <VoiceControlBar
                 inVoice={inVoice}
                 isMuted={isMuted}
@@ -906,6 +1046,24 @@ export default function RoomPage() {
           )}
         </aside>
       </div>
+
+      <SubtitleModal
+        isOpen={subtitleModalOpen}
+        onClose={() => setSubtitleModalOpen(false)}
+        roomId={roomId}
+        videoType={videoState.videoType}
+        subtitleEnabled={subtitleEnabled}
+        bilingual={bilingual}
+        targetLang={targetLang}
+        cueCount={subtitles.length}
+        liveSpeechActive={liveSpeechActive}
+        liveSpeechLang={liveSpeechLang}
+        onToggleEnabled={() => setSubtitleEnabled((s) => !s)}
+        onToggleBilingual={() => setBilingual((b) => !b)}
+        onChangeTargetLang={setTargetLang}
+        onChangeLiveSpeechLang={setLiveSpeechLang}
+        onToggleLiveSpeech={toggleLiveSpeech}
+      />
     </div>
   );
 }

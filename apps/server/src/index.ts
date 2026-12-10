@@ -10,6 +10,12 @@ import authRouter from "./routes/auth.js";
 import { RoomModel } from "./models/Room.js";
 import { MessageModel } from "./models/Message.js";
 import { summarizeRoomChat } from "./services/aiClient.js";
+import {
+  fetchYouTubeCaptions,
+  parseSrtOrVtt,
+  translateCuesWithGemini,
+  translateSingleLineWithGemini,
+} from "./services/subtitleService.js";
 
 dotenv.config();
 connectDB();
@@ -73,6 +79,73 @@ app.post("/api/rooms/:roomId/summarize", async (req, res) => {
   }
   const result = await summarizeRoomChat(room.roomName, room.messages);
   res.json(result);
+});
+
+app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
+  const { roomId } = req.params;
+  const targetLang = String(req.body?.targetLang || "vi");
+  const room = roomStore.getRoom(roomId);
+  if (!room) {
+    res.status(404).json({ error: "Không tìm thấy phòng đang hoạt động." });
+    return;
+  }
+  if (room.videoState.videoType !== "youtube") {
+    res.status(400).json({
+      error: "Video hiện tại không phải YouTube. Hãy tải file .srt/.vtt hoặc bật Mic nhận diện giọng nói.",
+    });
+    return;
+  }
+
+  const rawCues = await fetchYouTubeCaptions(room.videoState.videoIdOrSrc);
+  if (rawCues.length === 0) {
+    res.status(404).json({
+      error: "Video YouTube này không có phụ đề gốc. Bạn có thể tải file .srt/.vtt hoặc dùng Live Speech AI!",
+    });
+    return;
+  }
+
+  const { cues, provider } = await translateCuesWithGemini(rawCues, targetLang);
+  room.subtitles = cues;
+  room.subtitleLang = targetLang;
+
+  io.to(roomId).emit("subtitles_updated", {
+    cues,
+    targetLang,
+    provider,
+  });
+
+  res.json({ count: cues.length, targetLang, provider });
+});
+
+app.post("/api/rooms/:roomId/subtitles/upload", async (req, res) => {
+  const { roomId } = req.params;
+  const content = String(req.body?.content || "");
+  const targetLang = String(req.body?.targetLang || "vi");
+  const room = roomStore.getRoom(roomId);
+  if (!room) {
+    res.status(404).json({ error: "Không tìm thấy phòng đang hoạt động." });
+    return;
+  }
+
+  const rawCues = parseSrtOrVtt(content);
+  if (rawCues.length === 0) {
+    res.status(400).json({
+      error: "Không đọc được phụ đề từ file. Hãy kiểm tra định dạng .srt hoặc .vtt.",
+    });
+    return;
+  }
+
+  const { cues, provider } = await translateCuesWithGemini(rawCues, targetLang);
+  room.subtitles = cues;
+  room.subtitleLang = targetLang;
+
+  io.to(roomId).emit("subtitles_updated", {
+    cues,
+    targetLang,
+    provider,
+  });
+
+  res.json({ count: cues.length, targetLang, provider });
 });
 
 async function persistMessage(msg: ChatMessage) {
@@ -270,6 +343,12 @@ io.on("connection", (socket) => {
       vs.currentTime = 0;
       vs.isPlaying = true;
       vs.updatedAt = now;
+      room.subtitles = [];
+      io.to(payload.roomId).emit("subtitles_updated", {
+        cues: [],
+        targetLang: room.subtitleLang || "vi",
+        provider: "",
+      });
 
       if (isDbConnected()) {
         RoomModel.updateOne(
@@ -446,6 +525,31 @@ io.on("connection", (socket) => {
       xPercent: Math.floor(15 + Math.random() * 70),
     });
   });
+
+  socket.on(
+    "subtitle_live",
+    async (payload: { roomId: string; text: string; targetLang?: string }) => {
+      const text = payload.text?.trim();
+      if (!text) return;
+      const member = roomStore.getMember(payload.roomId, socket.id);
+      if (!member) return;
+
+      const targetLang = payload.targetLang || "vi";
+      const { translated, provider } = await translateSingleLineWithGemini(
+        text,
+        targetLang
+      );
+
+      io.to(payload.roomId).emit("subtitle_live_cue", {
+        original: text,
+        translated,
+        targetLang,
+        provider,
+        sender: member.nickname,
+        createdAt: Date.now(),
+      });
+    }
+  );
 
   // WebRTC Voice Chat Signaling
   socket.on(

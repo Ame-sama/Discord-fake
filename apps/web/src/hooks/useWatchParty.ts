@@ -4,8 +4,10 @@ import type {
   ChatMessage,
   ControlMode,
   FloatingReaction,
+  LiveSubtitleCue,
   RoomMember,
   RoomState,
+  SubtitleCue,
   SyncMetrics,
   VideoState,
 } from "../types/watchParty";
@@ -54,6 +56,11 @@ export function useWatchParty({
   const [floatingReactions, setFloatingReactions] = useState<
     FloatingReaction[]
   >([]);
+  const [subtitles, setSubtitles] = useState<SubtitleCue[]>([]);
+  const [liveSubtitle, setLiveSubtitle] = useState<LiveSubtitleCue | null>(
+    null
+  );
+  const liveSubTimerRef = useRef<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<SyncMetrics>({
     lastDriftMs: 0,
@@ -126,6 +133,7 @@ export function useWatchParty({
         setControlMode(data.room.controlMode);
         setVideoState(data.room.videoState);
         setMessages(data.room.messages || []);
+        setSubtitles(data.room.subtitles || []);
 
         const target = computeTargetTime(data.room.videoState);
         window.setTimeout(() => {
@@ -226,6 +234,28 @@ export function useWatchParty({
           prev.filter((r) => r.id !== reaction.id)
         );
       }, 2300);
+    });
+
+    socket.on(
+      "subtitles_updated",
+      (data: { cues: SubtitleCue[]; targetLang: string; provider: string }) => {
+        setSubtitles(data.cues || []);
+        if (data.cues && data.cues.length > 0) {
+          showNotice(
+            `Đã cập nhật ${data.cues.length} dòng phụ đề AI (${data.provider})`
+          );
+        }
+      }
+    );
+
+    socket.on("subtitle_live_cue", (cue: LiveSubtitleCue) => {
+      setLiveSubtitle(cue);
+      if (liveSubTimerRef.current) {
+        window.clearTimeout(liveSubTimerRef.current);
+      }
+      liveSubTimerRef.current = window.setTimeout(() => {
+        setLiveSubtitle(null);
+      }, 5000);
     });
 
     return () => {
@@ -431,6 +461,13 @@ export function useWatchParty({
     [isHost, roomId]
   );
 
+  const sendLiveSubtitle = useCallback(
+    (text: string, targetLang: string) => {
+      socketRef.current?.emit("subtitle_live", { roomId, text, targetLang });
+    },
+    [roomId]
+  );
+
   return {
     socket: socketInstance,
     connected,
@@ -445,6 +482,8 @@ export function useWatchParty({
     messages,
     typingNicknames: Object.values(typingUsers),
     floatingReactions,
+    subtitles,
+    liveSubtitle,
     metrics,
     notice,
     sendSyncAction,
@@ -456,5 +495,6 @@ export function useWatchParty({
     sendReaction,
     submitRoomPassword,
     transferHost,
+    sendLiveSubtitle,
   };
 }

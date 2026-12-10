@@ -1,3 +1,5 @@
+import type { SubtitleCue } from "./services/subtitleService.js";
+
 export type VideoType = "youtube" | "html5" | "bilibili";
 export type ControlMode = "host-only" | "everyone";
 
@@ -46,6 +48,8 @@ export interface RoomState {
   videoState: VideoState;
   members: RoomMember[];
   messages: ChatMessage[];
+  subtitles?: SubtitleCue[];
+  subtitleLang?: string;
 }
 
 const DEFAULT_VIDEO_URL = "https://www.youtube.com/watch?v=jfKfPfyJRdk";
