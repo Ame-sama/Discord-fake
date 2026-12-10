@@ -16,9 +16,35 @@ connectDB();
 
 const app = express();
 const PORT = process.env.PORT || 4000;
-const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "http://localhost:5173";
+const RAW_ORIGINS = (process.env.CLIENT_ORIGIN || "http://localhost:5173")
+  .split(",")
+  .map((o) => o.trim().replace(/\/$/, ""))
+  .filter(Boolean);
 
-app.use(cors({ origin: CLIENT_ORIGIN, credentials: true }));
+function isAllowedOrigin(
+  origin: string | undefined,
+  callback: (err: Error | null, allow?: boolean) => void
+) {
+  if (!origin) {
+    callback(null, true);
+    return;
+  }
+  const clean = origin.replace(/\/$/, "");
+  if (
+    RAW_ORIGINS.includes(clean) ||
+    clean === "http://localhost:5173" ||
+    clean === "https://fakediscord-vn.vercel.app" ||
+    /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(clean) ||
+    /^https:\/\/([a-z0-9-]+\.)+[a-z0-9-]+\.io\.vn$/i.test(clean) ||
+    /^https:\/\/[a-z0-9-]+\.io\.vn$/i.test(clean)
+  ) {
+    callback(null, true);
+    return;
+  }
+  callback(new Error(`CORS blocked origin: ${origin}`));
+}
+
+app.use(cors({ origin: isAllowedOrigin, credentials: true }));
 app.use(express.json());
 
 app.use("/api/auth", authRouter);
@@ -71,7 +97,7 @@ async function persistMessage(msg: ChatMessage) {
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
   cors: {
-    origin: CLIENT_ORIGIN,
+    origin: isAllowedOrigin,
     methods: ["GET", "POST"],
     credentials: true,
   },

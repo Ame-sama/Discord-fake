@@ -146,10 +146,14 @@ export default function RoomPage() {
       const res = await fetch(apiUrl(`/api/rooms/${roomId}/summarize`), {
         method: "POST",
       });
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        const data = await res.json();
         setSummaryText(data.summary);
         setSummaryProvider(data.provider);
+      } else {
+        setSummaryText(
+          data.error || `Server trả lỗi (${res.status}) khi tóm tắt.`
+        );
       }
     } catch {
       setSummaryText("Không thể kết nối tới server để tóm tắt.");
