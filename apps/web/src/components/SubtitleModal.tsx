@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import { apiUrl } from "../lib/api";
 import { getAiHeaders } from "../lib/aiKeys";
-import type { TtsVoiceOption } from "../hooks/useSubtitleTts";
 import type { VideoType } from "../types/watchParty";
 
 interface SubtitleModalProps {
@@ -23,19 +22,11 @@ interface SubtitleModalProps {
   targetLang: string;
   cueCount: number;
   ttsEnabled: boolean;
-  ttsVoice: TtsVoiceOption;
   onToggleEnabled: () => void;
   onToggleBilingual: () => void;
   onChangeTargetLang: (lang: string) => void;
   onToggleTts: () => void;
-  onChangeTtsVoice: (voice: TtsVoiceOption) => void;
 }
-
-const TTS_VOICE_OPTIONS: Array<{ id: TtsVoiceOption; label: string }> = [
-  { id: "hoaimy", label: "Nữ Hoài My" },
-  { id: "namminh", label: "Nam Minh" },
-  { id: "google", label: "Google Mặc định" },
-];
 
 const TARGET_LANGUAGES = [
   { code: "vi", label: "Tiếng Việt" },
@@ -55,12 +46,10 @@ export function SubtitleModal({
   targetLang,
   cueCount,
   ttsEnabled,
-  ttsVoice,
   onToggleEnabled,
   onToggleBilingual,
   onChangeTargetLang,
   onToggleTts,
-  onChangeTtsVoice,
 }: SubtitleModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [translationMode, setTranslationMode] = useState<"full" | "progressive">("full");
@@ -328,28 +317,6 @@ export function SubtitleModal({
             >
               {ttsEnabled ? "Bật" : "Tắt"}
             </button>
-          </div>
-
-          <div className="space-y-1.5">
-            <span className="text-[11px] text-[#A1A1AA] block">
-              Giọng đọc Tiếng Việt:
-            </span>
-            <div className="grid grid-cols-3 gap-1.5">
-              {TTS_VOICE_OPTIONS.map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => onChangeTtsVoice(v.id)}
-                  className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium transition cursor-pointer truncate ${
-                    ttsVoice === v.id
-                      ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-300"
-                      : "bg-[#18181B] border-white/[0.07] text-[#A1A1AA] hover:border-white/[0.15]"
-                  }`}
-                >
-                  {v.label}
-                </button>
-              ))}
-            </div>
           </div>
         </div>
 

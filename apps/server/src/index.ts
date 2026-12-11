@@ -4,7 +4,6 @@ import { createServer } from "http";
 import { Server } from "socket.io";
 import dotenv from "dotenv";
 import bcrypt from "bcryptjs";
-import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { ChatMessage, ControlMode, parseVideoUrl, roomStore } from "./roomStore.js";
 import { connectDB, isDbConnected } from "./db.js";
 import authRouter from "./routes/auth.js";
@@ -106,68 +105,6 @@ app.get("/api/rooms", (_req, res) => {
   });
 });
 
-const EDGE_VI_VOICES: Record<string, string> = {
-  hoaimy: "vi-VN-HoaiMyNeural",
-  namminh: "vi-VN-NamMinhNeural",
-};
-
-function escapeXmlForSsml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
-
-let edgeFailStreak = 0;
-let edgeBlockedUntil = 0;
-
-async function synthesizeEdgeTts(voiceName: string, text: string): Promise<Buffer> {
-  if (Date.now() < edgeBlockedUntil) {
-    throw new Error("Edge TTS circuit breaker open");
-  }
-  const safeText = escapeXmlForSsml(text);
-  const tts = new MsEdgeTTS({
-    connectionTimeoutMs: 2500,
-    synthesisTimeoutMs: 5000,
-  });
-  try {
-    await tts.setMetadata(
-      voiceName,
-      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
-    );
-    const { audioStream } = tts.toStream(safeText);
-    const chunks: Buffer[] = [];
-    const buf = await new Promise<Buffer>((resolve, reject) => {
-      const hardTimer = setTimeout(() => {
-        tts.close();
-        reject(new Error("Edge TTS hard timeout"));
-      }, 6000);
-      audioStream.on("data", (chunk: Buffer) => chunks.push(chunk));
-      audioStream.on("end", () => {
-        clearTimeout(hardTimer);
-        tts.close();
-        resolve(Buffer.concat(chunks));
-      });
-      audioStream.on("error", (err: Error) => {
-        clearTimeout(hardTimer);
-        tts.close();
-        reject(err);
-      });
-    });
-    edgeFailStreak = 0;
-    return buf;
-  } catch (err) {
-    tts.close();
-    edgeFailStreak += 1;
-    if (edgeFailStreak >= 3) {
-      edgeBlockedUntil = Date.now() + 60_000;
-    }
-    throw err;
-  }
-}
-
 const ttsAudioCache = new Map<string, Buffer>();
 const ttsInFlight = new Map<string, Promise<Buffer | null>>();
 
@@ -193,13 +130,12 @@ function setCachedTts(key: string, buf: Buffer) {
 app.get("/api/tts", async (req, res) => {
   const text = String(req.query.text || "").trim().slice(0, 200);
   const lang = String(req.query.lang || "vi").trim().slice(0, 10);
-  const voice = String(req.query.voice || "hoaimy").trim().toLowerCase();
   if (!text) {
     res.status(400).end();
     return;
   }
 
-  const cacheKey = `${lang}:${voice}:${text}`;
+  const cacheKey = `${lang}:${text}`;
   const cached = getCachedTts(cacheKey);
   if (cached) {
     res.setHeader("Content-Type", "audio/mpeg");
@@ -211,20 +147,6 @@ app.get("/api/tts", async (req, res) => {
   let pending = ttsInFlight.get(cacheKey);
   if (!pending) {
     pending = (async () => {
-      const edgeVoiceName = lang.startsWith("vi")
-        ? EDGE_VI_VOICES[voice]
-        : undefined;
-      if (edgeVoiceName) {
-        try {
-          const buf = await synthesizeEdgeTts(edgeVoiceName, text);
-          if (buf.byteLength > 0) return buf;
-        } catch (err) {
-          console.warn(
-            `[TTS] Edge TTS (${edgeVoiceName}) fallback to Google:`,
-            err
-          );
-        }
-      }
       try {
         const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
           lang

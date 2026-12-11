@@ -94,6 +94,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     const isRemoteUpdateRef = useRef(false);
     const remoteLockTimerRef = useRef<number | null>(null);
     const lastYtTimeRef = useRef(0);
+    const ytReadyRef = useRef(false);
     const [ytReady, setYtReady] = useState(false);
     const savedVolumeRef = useRef<{ yt: number | null; html5: number | null }>({
       yt: null,
@@ -125,6 +126,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         if (ytPlayerRef.current) {
           ytPlayerRef.current.destroy();
           ytPlayerRef.current = null;
+          ytReadyRef.current = false;
           setYtReady(false);
         }
         return;
@@ -135,8 +137,12 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       loadYouTubeIframeApi().then(() => {
         if (cancelled || !ytContainerRef.current || !window.YT) return;
 
-        // If player already exists, just load new videoId
-        if (ytPlayerRef.current) {
+        // Only reuse existing player if onReady has already fired
+        if (
+          ytPlayerRef.current &&
+          ytReadyRef.current &&
+          typeof ytPlayerRef.current.loadVideoById === "function"
+        ) {
           lockRemoteUpdates(800);
           if (videoStateRef.current.isPlaying) {
             ytPlayerRef.current.loadVideoById(
@@ -150,6 +156,18 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
             );
           }
           return;
+        }
+
+        // Destroy half-initialized player if videoId changed before onReady
+        if (ytPlayerRef.current) {
+          try {
+            ytPlayerRef.current.destroy();
+          } catch {
+            // Ignore destroy error on unready player
+          }
+          ytPlayerRef.current = null;
+          ytReadyRef.current = false;
+          setYtReady(false);
         }
 
         const playerDiv = document.createElement("div");
@@ -169,9 +187,18 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
           events: {
             onReady: (event: { target: YTPlayer }) => {
               if (cancelled) return;
+              ytReadyRef.current = true;
               setYtReady(true);
               lockRemoteUpdates(800);
               const vs = videoStateRef.current;
+              if (vs.videoIdOrSrc !== videoState.videoIdOrSrc) {
+                if (vs.isPlaying) {
+                  event.target.loadVideoById(vs.videoIdOrSrc, vs.currentTime);
+                } else {
+                  event.target.cueVideoById(vs.videoIdOrSrc, vs.currentTime);
+                }
+                return;
+              }
               if (vs.currentTime > 0) {
                 event.target.seekTo(vs.currentTime, true);
               }
