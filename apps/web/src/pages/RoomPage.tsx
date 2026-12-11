@@ -167,13 +167,14 @@ export default function RoomPage() {
   const [playerCurrentTime, setPlayerCurrentTime] = useState(0);
   const [playerIsPlaying, setPlayerIsPlaying] = useState(false);
 
-  // Sync subtitle timer (250ms) for YouTube, MP4, and Bilibili
+  // Sync subtitle timer (100ms when AI dubbing is active for tight lip/cue sync, 250ms otherwise)
   useEffect(() => {
     if (!subtitleEnabled || subtitles.length === 0) return;
+    const stepMs = ttsEnabled ? 100 : 250;
     const timer = window.setInterval(() => {
       if (videoState.videoType === "bilibili") {
         setPlayerCurrentTime((t) =>
-          videoState.isPlaying ? t + 0.25 : t
+          videoState.isPlaying ? t + stepMs / 1000 : t
         );
         setPlayerIsPlaying(videoState.isPlaying);
       } else {
@@ -182,9 +183,9 @@ export default function RoomPage() {
         setPlayerCurrentTime(cur);
         setPlayerIsPlaying(playing);
       }
-    }, 250);
+    }, stepMs);
     return () => window.clearInterval(timer);
-  }, [subtitleEnabled, subtitles.length, videoState.videoType, videoState.isPlaying]);
+  }, [subtitleEnabled, subtitles.length, ttsEnabled, videoState.videoType, videoState.isPlaying]);
 
   // AI Dubbing (TTS) — stops immediately on pause & ducks original video audio
   useSubtitleTts({

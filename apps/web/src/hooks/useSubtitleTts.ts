@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { apiUrl } from "../lib/api";
 import type { SubtitleCue } from "../types/watchParty";
 
+export type TtsVoiceOption = "hoaimy" | "namminh" | "google";
+
 const TTS_LANG_MAP: Record<string, string> = {
   vi: "vi-VN",
   en: "en-US",
@@ -9,8 +11,6 @@ const TTS_LANG_MAP: Record<string, string> = {
   ko: "ko-KR",
   zh: "zh-CN",
 };
-
-export type TtsVoiceOption = "hoaimy" | "namminh" | "google";
 
 interface UseSubtitleTtsOptions {
   enabled: boolean;
@@ -21,6 +21,8 @@ interface UseSubtitleTtsOptions {
   rate: number;
   voice?: TtsVoiceOption;
 }
+
+const MAX_BLOB_CACHE = 45;
 
 export function useSubtitleTts({
   enabled,
@@ -34,7 +36,12 @@ export function useSubtitleTts({
   const [supported] = useState(() => typeof window !== "undefined");
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
   const lastSpokenKeyRef = useRef<string>("");
+  const activeCueKeyRef = useRef<string>("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const blobCacheRef = useRef<Map<string, string>>(new Map());
+  const inFlightRef = useRef<Map<string, Promise<string | null>>>(new Map());
+  const latestStateRef = useRef({ enabled, isPlaying, currentTime, rate });
+  latestStateRef.current = { enabled, isPlaying, currentTime, rate };
 
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -50,6 +57,7 @@ export function useSubtitleTts({
   }, []);
 
   useEffect(() => {
+    const cache = blobCacheRef.current;
     return () => {
       if (audioRef.current) {
         audioRef.current.pause();
@@ -58,8 +66,74 @@ export function useSubtitleTts({
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
+      for (const url of cache.values()) {
+        URL.revokeObjectURL(url);
+      }
+      cache.clear();
     };
   }, []);
+
+  const fetchTtsBlobUrl = (
+    textChunk: string,
+    lang: string,
+    selectedVoice: TtsVoiceOption
+  ): Promise<string | null> => {
+    const cacheKey = `${lang}:${selectedVoice}:${textChunk}`;
+    const existing = blobCacheRef.current.get(cacheKey);
+    if (existing) {
+      return Promise.resolve(existing);
+    }
+
+    const pending = inFlightRef.current.get(cacheKey);
+    if (pending) return pending;
+
+    const url = apiUrl(
+      `/api/tts?lang=${encodeURIComponent(lang)}&voice=${encodeURIComponent(
+        selectedVoice
+      )}&text=${encodeURIComponent(textChunk)}`
+    );
+
+    const req = fetch(url)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const blob = await res.blob();
+        if (blob.size === 0) return null;
+        const objUrl = URL.createObjectURL(blob);
+
+        if (blobCacheRef.current.size >= MAX_BLOB_CACHE) {
+          const oldest = blobCacheRef.current.keys().next().value;
+          if (oldest !== undefined) {
+            const oldUrl = blobCacheRef.current.get(oldest);
+            if (oldUrl) URL.revokeObjectURL(oldUrl);
+            blobCacheRef.current.delete(oldest);
+          }
+        }
+        blobCacheRef.current.set(cacheKey, objUrl);
+        return objUrl;
+      })
+      .catch(() => null)
+      .finally(() => {
+        inFlightRef.current.delete(cacheKey);
+      });
+
+    inFlightRef.current.set(cacheKey, req);
+    return req;
+  };
+
+  // Prefetch the next 3 upcoming subtitle lines so playback starts at 0ms latency
+  useEffect(() => {
+    if (!supported || !enabled || cues.length === 0) return;
+
+    const nextIdx = cues.findIndex((c) => c.end >= currentTime);
+    if (nextIdx === -1) return;
+
+    const upcoming = cues.slice(nextIdx, nextIdx + 4);
+    for (const cue of upcoming) {
+      if (cue.translated) {
+        void fetchTtsBlobUrl(cue.translated.slice(0, 200), targetLang, voice);
+      }
+    }
+  }, [supported, enabled, cues, currentTime, targetLang, voice]);
 
   useEffect(() => {
     if (!supported) return;
@@ -67,7 +141,8 @@ export function useSubtitleTts({
     const stopAll = () => {
       if (audioRef.current) {
         audioRef.current.pause();
-        audioRef.current.src = "";
+        audioRef.current.removeAttribute("src");
+        audioRef.current.load();
       }
       if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
@@ -75,6 +150,7 @@ export function useSubtitleTts({
     };
 
     if (!enabled || !isPlaying || cues.length === 0) {
+      activeCueKeyRef.current = "";
       stopAll();
       if (!enabled) lastSpokenKeyRef.current = "";
       return;
@@ -88,6 +164,7 @@ export function useSubtitleTts({
     const cueKey = `${activeCue.start}:${activeCue.translated}`;
     if (lastSpokenKeyRef.current === cueKey) return;
     lastSpokenKeyRef.current = cueKey;
+    activeCueKeyRef.current = cueKey;
 
     stopAll();
 
@@ -103,7 +180,7 @@ export function useSubtitleTts({
           v.lang.toLowerCase().startsWith(langPrefix)
         );
 
-      if (!matchedVoice) return; // Never speak Vietnamese with an English voice!
+      if (!matchedVoice) return;
 
       const utterance = new SpeechSynthesisUtterance(activeCue.translated);
       utterance.lang = bcpLang;
@@ -112,25 +189,45 @@ export function useSubtitleTts({
       window.speechSynthesis.speak(utterance);
     };
 
-    // Prefer genuine cloud Vietnamese/target TTS audio stream so Chrome/Brave always speak true Vietnamese
     const textChunk = activeCue.translated.slice(0, 200);
-    const ttsSrc = apiUrl(
-      `/api/tts?lang=${encodeURIComponent(targetLang)}&voice=${encodeURIComponent(
-        voice
-      )}&text=${encodeURIComponent(textChunk)}`
-    );
 
-    if (!audioRef.current) {
-      audioRef.current = new Audio();
-    }
-    const audio = audioRef.current;
-    audio.src = ttsSrc;
-    audio.playbackRate = rate;
-    audio.onerror = () => {
-      speakWithBrowserFallback();
-    };
-    audio.play().catch(() => {
-      speakWithBrowserFallback();
+    void fetchTtsBlobUrl(textChunk, targetLang, voice).then((blobUrl) => {
+      if (activeCueKeyRef.current !== cueKey) return;
+      const latest = latestStateRef.current;
+      // Do not speak if paused/disabled while waiting, or if video already passed this cue
+      if (!latest.enabled || !latest.isPlaying) return;
+      if (latest.currentTime > activeCue.end + 0.35) return;
+
+      if (!blobUrl) {
+        speakWithBrowserFallback();
+        return;
+      }
+
+      if (!audioRef.current) {
+        audioRef.current = new Audio();
+      }
+      const audio = audioRef.current;
+      audio.src = blobUrl;
+
+      const applyAdaptiveRate = () => {
+        const remainingWindow = Math.max(0.9, activeCue.end - latestStateRef.current.currentTime);
+        if (Number.isFinite(audio.duration) && audio.duration > 0) {
+          const neededRate = audio.duration / remainingWindow;
+          audio.playbackRate = Math.min(1.5, Math.max(rate, neededRate));
+        } else {
+          audio.playbackRate = rate;
+        }
+      };
+
+      audio.onloadedmetadata = applyAdaptiveRate;
+      applyAdaptiveRate();
+
+      audio.onerror = () => {
+        speakWithBrowserFallback();
+      };
+      audio.play().catch(() => {
+        speakWithBrowserFallback();
+      });
     });
   }, [supported, enabled, isPlaying, cues, currentTime, targetLang, rate, voice]);
 

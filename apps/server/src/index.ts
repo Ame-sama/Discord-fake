@@ -135,6 +135,28 @@ async function synthesizeEdgeTts(voiceName: string, text: string): Promise<Buffe
   });
 }
 
+const ttsAudioCache = new Map<string, Buffer>();
+const ttsInFlight = new Map<string, Promise<Buffer | null>>();
+
+function getCachedTts(key: string): Buffer | undefined {
+  const hit = ttsAudioCache.get(key);
+  if (hit) {
+    // Refresh LRU order
+    ttsAudioCache.delete(key);
+    ttsAudioCache.set(key, hit);
+  }
+  return hit;
+}
+
+function setCachedTts(key: string, buf: Buffer) {
+  if (buf.byteLength === 0) return;
+  if (ttsAudioCache.size >= 200) {
+    const oldestKey = ttsAudioCache.keys().next().value;
+    if (oldestKey !== undefined) ttsAudioCache.delete(oldestKey);
+  }
+  ttsAudioCache.set(key, buf);
+}
+
 app.get("/api/tts", async (req, res) => {
   const text = String(req.query.text || "").trim().slice(0, 200);
   const lang = String(req.query.lang || "vi").trim().slice(0, 10);
@@ -144,41 +166,63 @@ app.get("/api/tts", async (req, res) => {
     return;
   }
 
-  const edgeVoiceName = lang.startsWith("vi") ? EDGE_VI_VOICES[voice] : undefined;
-  if (edgeVoiceName) {
-    try {
-      const buf = await synthesizeEdgeTts(edgeVoiceName, text);
-      if (buf.byteLength > 0) {
-        res.setHeader("Content-Type", "audio/mpeg");
-        res.setHeader("Cache-Control", "public, max-age=3600");
-        res.send(buf);
-        return;
+  const cacheKey = `${lang}:${voice}:${text}`;
+  const cached = getCachedTts(cacheKey);
+  if (cached) {
+    res.setHeader("Content-Type", "audio/mpeg");
+    res.setHeader("Cache-Control", "public, max-age=3600");
+    res.send(cached);
+    return;
+  }
+
+  let pending = ttsInFlight.get(cacheKey);
+  if (!pending) {
+    pending = (async () => {
+      const edgeVoiceName = lang.startsWith("vi")
+        ? EDGE_VI_VOICES[voice]
+        : undefined;
+      if (edgeVoiceName) {
+        try {
+          const buf = await synthesizeEdgeTts(edgeVoiceName, text);
+          if (buf.byteLength > 0) return buf;
+        } catch (err) {
+          console.warn(
+            `[TTS] Edge TTS (${edgeVoiceName}) fallback to Google:`,
+            err
+          );
+        }
       }
-    } catch (err) {
-      console.warn(`[TTS] Edge TTS (${edgeVoiceName}) fallback to Google:`, err);
-    }
+      try {
+        const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
+          lang
+        )}&q=${encodeURIComponent(text)}`;
+        const upstream = await fetch(ttsUrl, {
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+          },
+        });
+        if (!upstream.ok) return null;
+        return Buffer.from(await upstream.arrayBuffer());
+      } catch {
+        return null;
+      }
+    })();
+    ttsInFlight.set(cacheKey, pending);
   }
 
   try {
-    const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
-      lang
-    )}&q=${encodeURIComponent(text)}`;
-    const upstream = await fetch(ttsUrl, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-      },
-    });
-    if (!upstream.ok) {
+    const buf = await pending;
+    if (!buf || buf.byteLength === 0) {
       res.status(502).end();
       return;
     }
-    const buf = Buffer.from(await upstream.arrayBuffer());
+    setCachedTts(cacheKey, buf);
     res.setHeader("Content-Type", "audio/mpeg");
     res.setHeader("Cache-Control", "public, max-age=3600");
     res.send(buf);
-  } catch {
-    res.status(502).end();
+  } finally {
+    ttsInFlight.delete(cacheKey);
   }
 });
 
