@@ -272,7 +272,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
 
         if (state.videoType === "youtube") {
           const player = ytPlayerRef.current;
-          if (!player) return 0;
+          if (!player || typeof player.getCurrentTime !== "function") return 0;
 
           const current = player.getCurrentTime();
           const driftSec = Math.abs(current - targetTime);
@@ -320,7 +320,10 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
 
       getCurrentTime() {
         if (videoStateRef.current.videoType === "youtube") {
-          return ytPlayerRef.current?.getCurrentTime() ?? 0;
+          const p = ytPlayerRef.current;
+          return p && typeof p.getCurrentTime === "function"
+            ? p.getCurrentTime()
+            : 0;
         }
         return html5Ref.current?.currentTime ?? 0;
       },
@@ -328,14 +331,20 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
       getIsPlaying() {
         if (videoStateRef.current.videoType === "youtube") {
           const YTState = window.YT?.PlayerState;
-          return ytPlayerRef.current?.getPlayerState() === YTState?.PLAYING;
+          const p = ytPlayerRef.current;
+          return p && typeof p.getPlayerState === "function"
+            ? p.getPlayerState() === YTState?.PLAYING
+            : false;
         }
         return html5Ref.current ? !html5Ref.current.paused : false;
       },
 
       getPlaybackRate() {
         if (videoStateRef.current.videoType === "youtube") {
-          return ytPlayerRef.current?.getPlaybackRate() ?? 1;
+          const p = ytPlayerRef.current;
+          return p && typeof p.getPlaybackRate === "function"
+            ? p.getPlaybackRate()
+            : 1;
         }
         return html5Ref.current?.playbackRate ?? 1;
       },

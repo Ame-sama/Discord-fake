@@ -317,14 +317,16 @@ export function useWatchParty({
         currentTime: 0,
         videoUrl,
       });
-      // Also update local player immediately if allowed
+      // Also update local player immediately inside user gesture
       setVideoState((prev) => {
         const trimmed = videoUrl.trim();
+        let nextState: VideoState;
+
         const ytMatch = trimmed.match(
           /^.*(?:youtu\.be\/|v\/|u\/\w\/|embed\/|watch\?v=|&v=|shorts\/)([^#&?]{11}).*/
         );
         if (ytMatch && ytMatch[1]) {
-          return {
+          nextState = {
             ...prev,
             videoUrl: trimmed,
             videoType: "youtube",
@@ -333,9 +335,7 @@ export function useWatchParty({
             isPlaying: true,
             updatedAt: Date.now(),
           };
-        }
-
-        if (/bilibili\.tv/i.test(trimmed)) {
+        } else if (/bilibili\.tv/i.test(trimmed)) {
           const langMatch = trimmed.match(/bilibili\.tv\/([a-z]{2})\//i);
           const lang = langMatch ? langMatch[1] : "vi";
           const videoMatch = trimmed.match(/\/video\/(\d+)/i);
@@ -345,7 +345,7 @@ export function useWatchParty({
           const embedUrl = id
             ? `https://www.bilibili.tv/${lang}/embed/${id}`
             : trimmed;
-          return {
+          nextState = {
             ...prev,
             videoUrl: trimmed,
             videoType: "bilibili",
@@ -354,9 +354,7 @@ export function useWatchParty({
             isPlaying: true,
             updatedAt: Date.now(),
           };
-        }
-
-        if (/bilibili\.com/i.test(trimmed)) {
+        } else if (/bilibili\.com/i.test(trimmed)) {
           const bvMatch = trimmed.match(/(BV[a-zA-Z0-9]+)/);
           const avMatch = trimmed.match(/\/video\/av(\d+)/i);
           const pageMatch = trimmed.match(/[?&]p=(\d+)/);
@@ -367,7 +365,7 @@ export function useWatchParty({
           } else if (avMatch && avMatch[1]) {
             embedUrl = `https://player.bilibili.com/player.html?aid=${avMatch[1]}&page=${page}&high_quality=1&danmaku=0`;
           }
-          return {
+          nextState = {
             ...prev,
             videoUrl: trimmed,
             videoType: "bilibili",
@@ -376,17 +374,25 @@ export function useWatchParty({
             isPlaying: true,
             updatedAt: Date.now(),
           };
+        } else {
+          nextState = {
+            ...prev,
+            videoUrl: trimmed,
+            videoType: "html5",
+            videoIdOrSrc: trimmed,
+            currentTime: 0,
+            isPlaying: true,
+            updatedAt: Date.now(),
+          };
         }
 
-        return {
-          ...prev,
-          videoUrl: trimmed,
-          videoType: "html5",
-          videoIdOrSrc: trimmed,
-          currentTime: 0,
-          isPlaying: true,
-          updatedAt: Date.now(),
-        };
+        if (
+          prev.videoType === nextState.videoType &&
+          prev.videoIdOrSrc === nextState.videoIdOrSrc
+        ) {
+          playerRef.current?.applyRemoteState(nextState, 0, true);
+        }
+        return nextState;
       });
     },
     [roomId, isHost, controlMode, showNotice]
