@@ -17,6 +17,7 @@ export interface VideoPlayerHandle {
 interface VideoPlayerProps {
   videoState: VideoState;
   canControl: boolean;
+  duckAudio?: boolean;
   onLocalAction: (
     action: "play" | "pause" | "seek" | "rate",
     currentTime: number,
@@ -54,6 +55,8 @@ interface YTPlayer {
   getPlayerState: () => number;
   getPlaybackRate: () => number;
   setPlaybackRate: (rate: number) => void;
+  getVolume?: () => number;
+  setVolume?: (volume: number) => void;
   mute: () => void;
   destroy: () => void;
 }
@@ -83,7 +86,7 @@ function loadYouTubeIframeApi(): Promise<void> {
 const DRIFT_SEEK_THRESHOLD_SEC = 0.6;
 
 export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
-  ({ videoState, canControl, onLocalAction }, ref) => {
+  ({ videoState, canControl, duckAudio = false, onLocalAction }, ref) => {
     const ytContainerRef = useRef<HTMLDivElement | null>(null);
     const ytPlayerRef = useRef<YTPlayer | null>(null);
     const html5Ref = useRef<HTMLVideoElement | null>(null);
@@ -92,6 +95,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     const remoteLockTimerRef = useRef<number | null>(null);
     const lastYtTimeRef = useRef(0);
     const [ytReady, setYtReady] = useState(false);
+    const savedVolumeRef = useRef<{ yt: number | null; html5: number | null }>({
+      yt: null,
+      html5: null,
+    });
+    const isDuckedRef = useRef(false);
 
     // Keep latest callbacks in refs to avoid recreating YT player
     const onLocalActionRef = useRef(onLocalAction);
@@ -208,6 +216,38 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
         cancelled = true;
       };
     }, [videoState.videoType, videoState.videoIdOrSrc]);
+
+    // Auto-duck original video volume while AI dubbing (TTS) is active
+    useEffect(() => {
+      if (duckAudio && !isDuckedRef.current) {
+        if (videoState.videoType === "youtube" && ytPlayerRef.current?.setVolume) {
+          const prev = ytPlayerRef.current.getVolume?.() ?? 100;
+          savedVolumeRef.current.yt = prev;
+          ytPlayerRef.current.setVolume(Math.min(prev, 22));
+        } else if (videoState.videoType === "html5" && html5Ref.current) {
+          const prev = html5Ref.current.volume;
+          savedVolumeRef.current.html5 = prev;
+          html5Ref.current.volume = Math.min(prev, 0.22);
+        }
+        isDuckedRef.current = true;
+      } else if (!duckAudio && isDuckedRef.current) {
+        if (
+          videoState.videoType === "youtube" &&
+          ytPlayerRef.current?.setVolume &&
+          savedVolumeRef.current.yt !== null
+        ) {
+          ytPlayerRef.current.setVolume(savedVolumeRef.current.yt);
+        } else if (
+          videoState.videoType === "html5" &&
+          html5Ref.current &&
+          savedVolumeRef.current.html5 !== null
+        ) {
+          html5Ref.current.volume = savedVolumeRef.current.html5;
+        }
+        savedVolumeRef.current = { yt: null, html5: null };
+        isDuckedRef.current = false;
+      }
+    }, [duckAudio, ytReady, videoState.videoType]);
 
     // Periodic YT seek detector (when user scrubs timeline while playing/paused)
     useEffect(() => {

@@ -165,6 +165,7 @@ export default function RoomPage() {
     hasAnyCustomKey(loadUserAiConfig())
   );
   const [playerCurrentTime, setPlayerCurrentTime] = useState(0);
+  const [playerIsPlaying, setPlayerIsPlaying] = useState(false);
 
   // Sync subtitle timer (250ms) for YouTube, MP4, and Bilibili
   useEffect(() => {
@@ -174,18 +175,24 @@ export default function RoomPage() {
         setPlayerCurrentTime((t) =>
           videoState.isPlaying ? t + 0.25 : t
         );
+        setPlayerIsPlaying(videoState.isPlaying);
       } else {
         const cur = playerRef.current?.getCurrentTime() ?? 0;
+        const playing = playerRef.current?.getIsPlaying() ?? videoState.isPlaying;
         setPlayerCurrentTime(cur);
+        setPlayerIsPlaying(playing);
       }
     }, 250);
     return () => window.clearInterval(timer);
   }, [subtitleEnabled, subtitles.length, videoState.videoType, videoState.isPlaying]);
 
-  // Free Browser TTS Dubbing (window.speechSynthesis)
+  // AI Dubbing (TTS) — stops immediately on pause & ducks original video audio
   useSubtitleTts({
     enabled: ttsEnabled && subtitleEnabled,
-    isPlaying: videoState.isPlaying,
+    isPlaying:
+      videoState.videoType === "bilibili"
+        ? videoState.isPlaying
+        : videoState.isPlaying && playerIsPlaying,
     cues: subtitles,
     currentTime: playerCurrentTime,
     targetLang,
@@ -507,6 +514,12 @@ export default function RoomPage() {
               ref={playerRef}
               videoState={videoState}
               canControl={canControl}
+              duckAudio={
+                ttsEnabled &&
+                subtitleEnabled &&
+                videoState.isPlaying &&
+                subtitles.length > 0
+              }
               onLocalAction={sendSyncAction}
             />
             <FloatingReactions reactions={floatingReactions} />
