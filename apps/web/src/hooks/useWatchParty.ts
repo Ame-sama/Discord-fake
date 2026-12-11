@@ -233,13 +233,27 @@ export function useWatchParty({
 
     socket.on(
       "subtitles_updated",
-      (data: { cues: SubtitleCue[]; targetLang: string; provider: string }) => {
-        setSubtitles(data.cues || []);
-        if (data.cues && data.cues.length > 0) {
-          showNotice(
-            `Đã cập nhật ${data.cues.length} dòng phụ đề AI (${data.provider})`
-          );
-        }
+      (data: {
+        cues: SubtitleCue[];
+        targetLang: string;
+        provider: string;
+        isPartial?: boolean;
+      }) => {
+        setSubtitles((prev) => {
+          const next = data.cues || [];
+          if (next.length > 0) {
+            if (!data.isPartial) {
+              showNotice(
+                `Đã hoàn tất ${next.length} dòng phụ đề AI (${data.provider})`
+              );
+            } else if (prev.length === 0) {
+              showNotice(
+                `Đã nạp ${next.length} dòng đầu (${data.provider}), đang dịch tiếp ngầm...`
+              );
+            }
+          }
+          return next;
+        });
       }
     );
 

@@ -336,12 +336,12 @@ async function translateBatchOpenAiCompatible(
   }
 }
 
-export async function translateCuesWithGemini(
-  rawCues: RawCue[],
+type ProviderOrder = Array<"gemini" | "groq" | "openrouter">;
+
+function resolveTranslationContext(
   targetLang: string,
   config?: AiKeyConfig
-): Promise<{ cues: SubtitleCue[]; provider: string }> {
-  const limited = rawCues.slice(0, 450);
+) {
   const geminiKey = config?.geminiKey || process.env.GEMINI_API_KEY?.trim() || "";
   const groqKey = config?.groqKey || process.env.GROQ_API_KEY?.trim() || "";
   const openrouterKey =
@@ -349,7 +349,114 @@ export async function translateCuesWithGemini(
   const pref = config?.provider || "auto";
   const langName = LANG_LABELS[targetLang] || targetLang;
 
-  if ((!geminiKey && !groqKey && !openrouterKey) || limited.length === 0) {
+  // For text-to-text subtitle translation, Groq (Llama 3.3 70B) is <1s & avoids Gemini 503
+  const order: ProviderOrder =
+    pref === "gemini"
+      ? ["gemini", "groq", "openrouter"]
+      : pref === "openrouter"
+      ? ["openrouter", "groq", "gemini"]
+      : ["groq", "gemini", "openrouter"];
+
+  return { geminiKey, groqKey, openrouterKey, langName, order };
+}
+
+async function translateRawBatch(
+  batch: RawCue[],
+  langName: string,
+  order: ProviderOrder,
+  keys: { geminiKey: string; groqKey: string; openrouterKey: string }
+): Promise<{ cues: SubtitleCue[]; provider: string }> {
+  const indexedLines = batch.map((c, idx) => `${idx}: ${c.text}`).join("\n");
+  const prompt = `Dịch danh sách các dòng phụ đề video sau sang ${langName} tự nhiên, ngắn gọn dễ đọc. Trả về ĐÚNG định dạng JSON array các chuỗi theo đúng thứ tự (độ dài array phải đúng bằng ${batch.length}), không thêm giải thích:\n\n${indexedLines}`;
+
+  let parsed: string[] | null = null;
+  let usedProvider = "";
+
+  for (const p of order) {
+    if (p === "groq" && keys.groqKey) {
+      parsed = await translateBatchOpenAiCompatible(
+        "https://api.groq.com/openai/v1/chat/completions",
+        keys.groqKey,
+        "llama-3.3-70b-versatile",
+        prompt
+      );
+      if (parsed) {
+        usedProvider = "Groq Llama 3.3 70B";
+        break;
+      }
+    } else if (p === "gemini" && keys.geminiKey) {
+      try {
+        const { res, modelUsed } = await fetchGeminiWithRetry(keys.geminiKey, {
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json" },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            candidates?: Array<{
+              content?: { parts?: Array<{ text?: string }> };
+            }>;
+          };
+          const rawText =
+            data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+          parsed = extractJsonArray(rawText);
+          if (parsed) {
+            usedProvider = modelUsed;
+            break;
+          }
+        }
+      } catch {
+        // Try next provider
+      }
+    } else if (p === "openrouter" && keys.openrouterKey) {
+      parsed = await translateBatchOpenAiCompatible(
+        "https://openrouter.ai/api/v1/chat/completions",
+        keys.openrouterKey,
+        "meta-llama/llama-3.3-70b-instruct:free",
+        prompt,
+        {
+          "HTTP-Referer": "https://fakediscord-vn.vercel.app",
+          "X-Title": "Tubgether Watch Party",
+        }
+      );
+      if (parsed) {
+        usedProvider = "OpenRouter Free";
+        break;
+      }
+    }
+  }
+
+  if (parsed) {
+    return {
+      cues: batch.map((c, idx) => ({
+        start: c.start,
+        end: c.end,
+        original: c.text,
+        translated: String(parsed![idx] || c.text),
+      })),
+      provider: usedProvider,
+    };
+  }
+
+  return {
+    cues: batch.map((c) => ({
+      start: c.start,
+      end: c.end,
+      original: c.text,
+      translated: c.text,
+    })),
+    provider: "",
+  };
+}
+
+export async function translateCuesWithGemini(
+  rawCues: RawCue[],
+  targetLang: string,
+  config?: AiKeyConfig
+): Promise<{ cues: SubtitleCue[]; provider: string }> {
+  const limited = rawCues.slice(0, 450);
+  const ctx = resolveTranslationContext(targetLang, config);
+
+  if ((!ctx.geminiKey && !ctx.groqKey && !ctx.openrouterKey) || limited.length === 0) {
     return {
       cues: limited.map((c) => ({
         start: c.start,
@@ -361,14 +468,6 @@ export async function translateCuesWithGemini(
     };
   }
 
-  // For text-to-text subtitle translation, Groq (Llama 3.3 70B) is <1s & avoids Gemini 503
-  const order: Array<"gemini" | "groq" | "openrouter"> =
-    pref === "gemini"
-      ? ["gemini", "groq", "openrouter"]
-      : pref === "openrouter"
-      ? ["openrouter", "groq", "gemini"]
-      : ["groq", "gemini", "openrouter"];
-
   const BATCH_SIZE = 50;
   const batches: RawCue[][] = [];
   for (let i = 0; i < limited.length; i += BATCH_SIZE) {
@@ -376,98 +475,98 @@ export async function translateCuesWithGemini(
   }
 
   let usedProvider = "";
-
-  const translateSingleBatch = async (
-    batch: RawCue[]
-  ): Promise<SubtitleCue[]> => {
-    const indexedLines = batch.map((c, idx) => `${idx}: ${c.text}`).join("\n");
-    const prompt = `Dịch danh sách các dòng phụ đề video sau sang ${langName} tự nhiên, ngắn gọn dễ đọc. Trả về ĐÚNG định dạng JSON array các chuỗi theo đúng thứ tự (độ dài array phải đúng bằng ${batch.length}), không thêm giải thích:\n\n${indexedLines}`;
-
-    let parsed: string[] | null = null;
-
-    for (const p of order) {
-      if (p === "groq" && groqKey) {
-        parsed = await translateBatchOpenAiCompatible(
-          "https://api.groq.com/openai/v1/chat/completions",
-          groqKey,
-          "llama-3.3-70b-versatile",
-          prompt
-        );
-        if (parsed) {
-          usedProvider = "Groq Llama 3.3 70B";
-          break;
-        }
-      } else if (p === "gemini" && geminiKey) {
-        try {
-          const { res, modelUsed } = await fetchGeminiWithRetry(geminiKey, {
-            contents: [{ parts: [{ text: prompt }] }],
-            generationConfig: { responseMimeType: "application/json" },
-          });
-          if (res.ok) {
-            const data = (await res.json()) as {
-              candidates?: Array<{
-                content?: { parts?: Array<{ text?: string }> };
-              }>;
-            };
-            const rawText =
-              data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
-            parsed = extractJsonArray(rawText);
-            if (parsed) {
-              usedProvider = modelUsed;
-              break;
-            }
-          }
-        } catch {
-          // Try next provider
-        }
-      } else if (p === "openrouter" && openrouterKey) {
-        parsed = await translateBatchOpenAiCompatible(
-          "https://openrouter.ai/api/v1/chat/completions",
-          openrouterKey,
-          "meta-llama/llama-3.3-70b-instruct:free",
-          prompt,
-          {
-            "HTTP-Referer": "https://fakediscord-vn.vercel.app",
-            "X-Title": "CineSync Watch Party",
-          }
-        );
-        if (parsed) {
-          usedProvider = "OpenRouter Free";
-          break;
-        }
-      }
-    }
-
-    if (parsed) {
-      return batch.map((c, idx) => ({
-        start: c.start,
-        end: c.end,
-        original: c.text,
-        translated: String(parsed![idx] || c.text),
-      }));
-    }
-    return batch.map((c) => ({
-      start: c.start,
-      end: c.end,
-      original: c.text,
-      translated: c.text,
-    }));
-  };
-
-  // Run up to 3 batches in parallel for high speed on 30-60 min videos
   const translatedAll: SubtitleCue[] = [];
   const CONCURRENCY = 3;
   for (let i = 0; i < batches.length; i += CONCURRENCY) {
     const chunk = batches.slice(i, i + CONCURRENCY);
-    const results = await Promise.all(chunk.map(translateSingleBatch));
+    const results = await Promise.all(
+      chunk.map((b) => translateRawBatch(b, ctx.langName, ctx.order, ctx))
+    );
     for (const res of results) {
-      translatedAll.push(...res);
+      if (res.provider) usedProvider = res.provider;
+      translatedAll.push(...res.cues);
     }
   }
 
   return {
     cues: splitLongCues(translatedAll),
     provider: usedProvider || "Original Fallback",
+  };
+}
+
+/**
+ * Progressive ("vừa phát vừa dịch") subtitle translation:
+ * Translates the first 35 cues immediately (~1-2s), then continues remaining batches in background.
+ */
+export async function translateCuesProgressive(
+  rawCues: RawCue[],
+  targetLang: string,
+  config?: AiKeyConfig
+): Promise<{
+  firstCues: SubtitleCue[];
+  provider: string;
+  hasMore: boolean;
+  continueRemaining: (
+    onProgress: (cuesSoFar: SubtitleCue[], provider: string, isDone: boolean) => void,
+    shouldContinue: () => boolean
+  ) => Promise<void>;
+}> {
+  const limited = rawCues.slice(0, 1200);
+  const ctx = resolveTranslationContext(targetLang, config);
+
+  if ((!ctx.geminiKey && !ctx.groqKey && !ctx.openrouterKey) || limited.length === 0) {
+    const fallback = limited.map((c) => ({
+      start: c.start,
+      end: c.end,
+      original: c.text,
+      translated: c.text,
+    }));
+    return {
+      firstCues: fallback,
+      provider: limited.length === 0 ? "empty" : "Original (No API Key)",
+      hasMore: false,
+      continueRemaining: async () => {},
+    };
+  }
+
+  const FIRST_BATCH_SIZE = 35;
+  const NEXT_BATCH_SIZE = 50;
+  const firstBatch = limited.slice(0, FIRST_BATCH_SIZE);
+  const firstRes = await translateRawBatch(firstBatch, ctx.langName, ctx.order, ctx);
+  let usedProvider = firstRes.provider || "Original Fallback";
+  const accumulated = splitLongCues(firstRes.cues);
+
+  const remainingBatches: RawCue[][] = [];
+  for (let i = FIRST_BATCH_SIZE; i < limited.length; i += NEXT_BATCH_SIZE) {
+    remainingBatches.push(limited.slice(i, i + NEXT_BATCH_SIZE));
+  }
+
+  const continueRemaining = async (
+    onProgress: (cuesSoFar: SubtitleCue[], provider: string, isDone: boolean) => void,
+    shouldContinue: () => boolean
+  ) => {
+    for (let i = 0; i < remainingBatches.length; i += 2) {
+      if (!shouldContinue()) return;
+      const pair = remainingBatches.slice(i, i + 2);
+      const results = await Promise.all(
+        pair.map((b) => translateRawBatch(b, ctx.langName, ctx.order, ctx))
+      );
+      if (!shouldContinue()) return;
+
+      for (const r of results) {
+        if (r.provider) usedProvider = r.provider;
+        accumulated.push(...splitLongCues(r.cues));
+      }
+      const isDone = i + 2 >= remainingBatches.length;
+      onProgress([...accumulated], usedProvider, isDone);
+    }
+  };
+
+  return {
+    firstCues: [...accumulated],
+    provider: usedProvider,
+    hasMore: remainingBatches.length > 0,
+    continueRemaining,
   };
 }
 
@@ -575,12 +674,19 @@ function toSeconds(val: string | number): number {
   return parseTimestampToSec(String(val));
 }
 
+function formatMmSs(sec: number): string {
+  const mins = Math.floor(sec / 60);
+  const secs = Math.floor(sec % 60);
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 export async function generateSubtitlesWithGeminiVideo(
   videoUrl: string,
   videoType: "youtube" | "html5" | "bilibili",
   videoIdOrSrc: string,
   targetLang: string,
-  customGeminiKey?: string
+  customGeminiKey?: string,
+  timeRange?: { startSec: number; endSec: number }
 ): Promise<{ cues: SubtitleCue[]; provider: string; error?: string }> {
   const geminiKey = customGeminiKey || process.env.GEMINI_API_KEY?.trim();
   if (!geminiKey) {
@@ -602,7 +708,10 @@ export async function generateSubtitlesWithGeminiVideo(
   }
 
   const langName = LANG_LABELS[targetLang] || targetLang;
-  const prompt = `Listen carefully to the speech in this video and generate short, natural movie-style subtitles (keep each segment 2 to 4 seconds long, max 12 words per line — split long sentences into short consecutive segments). Translate naturally into ${langName}. Return ONLY a JSON array of objects with keys: "start" (string "MM:SS" or seconds), "end" (string "MM:SS" or seconds), "original" (short original phrase), "translated" (short translated phrase in ${langName}).`;
+  const rangeInstruction = timeRange
+    ? ` Focus ONLY on speech between ${formatMmSs(timeRange.startSec)} and ${formatMmSs(timeRange.endSec)} of the video, keeping timestamps accurate to the full video timeline. If there is no speech in that range, return [].`
+    : "";
+  const prompt = `Listen carefully to the speech in this video and generate short, natural movie-style subtitles (keep each segment 2 to 4 seconds long, max 12 words per line — split long sentences into short consecutive segments).${rangeInstruction} Translate naturally into ${langName}. Return ONLY a JSON array of objects with keys: "start" (string "MM:SS" or seconds), "end" (string "MM:SS" or seconds), "original" (short original phrase), "translated" (short translated phrase in ${langName}).`;
 
   const parts: Array<Record<string, unknown>> = [];
 

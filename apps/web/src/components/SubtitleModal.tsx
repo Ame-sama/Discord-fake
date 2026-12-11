@@ -56,6 +56,7 @@ export function SubtitleModal({
   onChangeTtsRate,
 }: SubtitleModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [translationMode, setTranslationMode] = useState<"full" | "progressive">("full");
   const [loadingYt, setLoadingYt] = useState(false);
   const [loadingFile, setLoadingFile] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{
@@ -86,7 +87,7 @@ export function SubtitleModal({
             "Content-Type": "application/json",
             ...getAiHeaders(),
           },
-          body: JSON.stringify({ targetLang }),
+          body: JSON.stringify({ targetLang, mode: translationMode }),
         }
       );
       const data = await res.json();
@@ -97,7 +98,9 @@ export function SubtitleModal({
       if (!subtitleEnabled) onToggleEnabled();
       setStatusMsg({
         type: "ok",
-        text: `Đã dịch ${data.count} dòng phụ đề bằng ${data.provider} cho cả phòng!`,
+        text: data.isPartial
+          ? `Đã nạp ${data.count} dòng đầu (${data.provider}) — các đoạn sau đang tự động dịch ngầm cho cả phòng!`
+          : `Đã dịch ${data.count} dòng phụ đề bằng ${data.provider} cho cả phòng!`,
       });
     } catch {
       setStatusMsg({
@@ -124,7 +127,7 @@ export function SubtitleModal({
             "Content-Type": "application/json",
             ...getAiHeaders(),
           },
-          body: JSON.stringify({ content, targetLang }),
+          body: JSON.stringify({ content, targetLang, mode: translationMode }),
         }
       );
       const data = await res.json();
@@ -138,7 +141,9 @@ export function SubtitleModal({
       if (!subtitleEnabled) onToggleEnabled();
       setStatusMsg({
         type: "ok",
-        text: `Đã nạp & dịch ${data.count} dòng từ "${file.name}" (${data.provider})!`,
+        text: data.isPartial
+          ? `Đã nạp ${data.count} dòng đầu từ "${file.name}" (${data.provider}) — các đoạn sau đang tự động dịch ngầm!`
+          : `Đã nạp & dịch ${data.count} dòng từ "${file.name}" (${data.provider})!`,
       });
     } catch {
       setStatusMsg({ type: "err", text: "Không thể tải lên file phụ đề." });
@@ -258,6 +263,40 @@ export function SubtitleModal({
                 </option>
               ))}
             </select>
+          </div>
+
+          <div className="h-px bg-white/[0.06]" />
+
+          <div className="space-y-1.5">
+            <span className="text-xs font-semibold text-[#FAFAFA] block">
+              Chế độ xử lý phụ đề
+            </span>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setTranslationMode("full")}
+                className={`p-2 rounded-lg border text-left transition cursor-pointer ${
+                  translationMode === "full"
+                    ? "bg-rose-500/15 border-rose-500/50 text-[#FAFAFA]"
+                    : "bg-[#18181B] border-white/[0.07] text-[#A1A1AA] hover:border-white/[0.15]"
+                }`}
+              >
+                <div className="text-[11px] font-semibold">Dịch hết 1 lần</div>
+                <div className="text-[10px] opacity-80">Tua mượt & lưu cache</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTranslationMode("progressive")}
+                className={`p-2 rounded-lg border text-left transition cursor-pointer ${
+                  translationMode === "progressive"
+                    ? "bg-rose-500/15 border-rose-500/50 text-[#FAFAFA]"
+                    : "bg-[#18181B] border-white/[0.07] text-[#A1A1AA] hover:border-white/[0.15]"
+                }`}
+              >
+                <div className="text-[11px] font-semibold">Vừa phát vừa dịch</div>
+                <div className="text-[10px] opacity-80">Xem ngay đoạn đầu</div>
+              </button>
+            </div>
           </div>
 
           <div className="h-px bg-white/[0.06]" />

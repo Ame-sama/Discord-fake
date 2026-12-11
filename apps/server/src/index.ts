@@ -19,8 +19,38 @@ import {
   fetchYouTubeCaptions,
   generateSubtitlesWithGeminiVideo,
   parseSrtOrVtt,
+  translateCuesProgressive,
   translateCuesWithGemini,
 } from "./services/subtitleService.js";
+
+const activeSubtitleJobs = new Map<string, number>();
+
+function nextSubtitleJobId(roomId: string): number {
+  const next = (activeSubtitleJobs.get(roomId) || 0) + 1;
+  activeSubtitleJobs.set(roomId, next);
+  return next;
+}
+
+function saveSubtitleCache(
+  videoKey: string,
+  targetLang: string,
+  provider: string,
+  cues: unknown[]
+) {
+  if (
+    !isDbConnected() ||
+    cues.length === 0 ||
+    provider.includes("Fallback") ||
+    provider.includes("No API Key")
+  ) {
+    return;
+  }
+  SubtitleCacheModel.findOneAndUpdate(
+    { videoKey, targetLang },
+    { videoKey, targetLang, provider, cues, createdAt: new Date() },
+    { upsert: true }
+  ).catch(() => {});
+}
 
 dotenv.config();
 connectDB();
@@ -150,6 +180,7 @@ app.post("/api/rooms/:roomId/summarize", async (req, res) => {
 app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
   const { roomId } = req.params;
   const targetLang = String(req.body?.targetLang || "vi");
+  const mode = req.body?.mode === "progressive" ? "progressive" : "full";
   const room = roomStore.getRoom(roomId);
   if (!room) {
     res.status(404).json({ error: "Không tìm thấy phòng đang hoạt động." });
@@ -157,7 +188,12 @@ app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
   }
 
   const aiConfig = extractAiConfig(req);
-  const videoKey = `${room.videoState.videoType}:${room.videoState.videoIdOrSrc}`;
+  const videoIdSnap = room.videoState.videoIdOrSrc;
+  const videoKey = `${room.videoState.videoType}:${videoIdSnap}`;
+  const jobId = nextSubtitleJobId(roomId);
+  const isJobValid = () =>
+    activeSubtitleJobs.get(roomId) === jobId &&
+    room.videoState.videoIdOrSrc === videoIdSnap;
 
   // 0. Check MongoDB Subtitle Cache first (instant ~50ms!)
   if (isDbConnected()) {
@@ -173,11 +209,13 @@ app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
           cues: cached.cues,
           targetLang,
           provider: `${cached.provider} (Cached)`,
+          isPartial: false,
         });
         res.json({
           count: cached.cues.length,
           targetLang,
           provider: `${cached.provider} (Cached)`,
+          isPartial: false,
         });
         return;
       }
@@ -188,26 +226,68 @@ app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
 
   // 1. If YouTube, try fast official captions first + translate via Gemini/Groq/OpenRouter
   if (room.videoState.videoType === "youtube") {
-    const rawCues = await fetchYouTubeCaptions(room.videoState.videoIdOrSrc);
+    const rawCues = await fetchYouTubeCaptions(videoIdSnap);
     if (rawCues.length > 0) {
+      if (mode === "progressive") {
+        const { firstCues, provider, hasMore, continueRemaining } =
+          await translateCuesProgressive(rawCues, targetLang, aiConfig);
+        if (!isJobValid()) return;
+
+        room.subtitles = firstCues;
+        room.subtitleLang = targetLang;
+        io.to(roomId).emit("subtitles_updated", {
+          cues: firstCues,
+          targetLang,
+          provider,
+          isPartial: hasMore,
+        });
+        res.json({
+          count: firstCues.length,
+          targetLang,
+          provider,
+          isPartial: hasMore,
+        });
+
+        if (!hasMore) {
+          saveSubtitleCache(videoKey, targetLang, provider, firstCues);
+        } else {
+          continueRemaining((cuesSoFar, prov, isDone) => {
+            if (!isJobValid()) return;
+            room.subtitles = cuesSoFar;
+            io.to(roomId).emit("subtitles_updated", {
+              cues: cuesSoFar,
+              targetLang,
+              provider: prov,
+              isPartial: !isDone,
+            });
+            if (isDone) {
+              saveSubtitleCache(videoKey, targetLang, prov, cuesSoFar);
+            }
+          }, isJobValid).catch((err) =>
+            console.error("[Subtitle Progressive] Lỗi chạy nền:", err)
+          );
+        }
+        return;
+      }
+
       const { cues, provider } = await translateCuesWithGemini(
         rawCues,
         targetLang,
         aiConfig
       );
+      if (!isJobValid()) return;
       room.subtitles = cues;
       room.subtitleLang = targetLang;
 
-      if (isDbConnected() && !provider.includes("Fallback") && !provider.includes("No API Key")) {
-        SubtitleCacheModel.findOneAndUpdate(
-          { videoKey, targetLang },
-          { videoKey, targetLang, provider, cues, createdAt: new Date() },
-          { upsert: true }
-        ).catch(() => {});
-      }
+      saveSubtitleCache(videoKey, targetLang, provider, cues);
 
-      io.to(roomId).emit("subtitles_updated", { cues, targetLang, provider });
-      res.json({ count: cues.length, targetLang, provider });
+      io.to(roomId).emit("subtitles_updated", {
+        cues,
+        targetLang,
+        provider,
+        isPartial: false,
+      });
+      res.json({ count: cues.length, targetLang, provider, isPartial: false });
       return;
     }
   }
@@ -221,10 +301,106 @@ app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
     return;
   }
 
+  if (mode === "progressive" && room.videoState.videoType === "youtube") {
+    const firstChunk = await generateSubtitlesWithGeminiVideo(
+      room.videoState.videoUrl,
+      room.videoState.videoType,
+      videoIdSnap,
+      targetLang,
+      aiConfig.geminiKey,
+      { startSec: 0, endSec: 180 }
+    );
+
+    if (firstChunk.cues.length === 0) {
+      res.status(400).json({
+        error:
+          firstChunk.error ||
+          "Không thể tự động tạo phụ đề cho đoạn đầu video này. Hãy thử lại hoặc dùng file .srt/.vtt.",
+      });
+      return;
+    }
+
+    if (!isJobValid()) return;
+    const accumulated = [...firstChunk.cues];
+    room.subtitles = accumulated;
+    room.subtitleLang = targetLang;
+
+    io.to(roomId).emit("subtitles_updated", {
+      cues: accumulated,
+      targetLang,
+      provider: firstChunk.provider,
+      isPartial: true,
+    });
+    res.json({
+      count: accumulated.length,
+      targetLang,
+      provider: firstChunk.provider,
+      isPartial: true,
+    });
+
+    // Continue subsequent 5-minute chunks in background
+    (async () => {
+      const ranges = [
+        { startSec: 180, endSec: 480 },
+        { startSec: 480, endSec: 780 },
+        { startSec: 780, endSec: 1080 },
+        { startSec: 1080, endSec: 1380 },
+      ];
+      let lastProvider = firstChunk.provider;
+
+      for (let idx = 0; idx < ranges.length; idx++) {
+        if (!isJobValid()) return;
+        const range = ranges[idx];
+        const nextChunk = await generateSubtitlesWithGeminiVideo(
+          room.videoState.videoUrl,
+          room.videoState.videoType,
+          videoIdSnap,
+          targetLang,
+          aiConfig.geminiKey,
+          range
+        );
+        if (!isJobValid()) return;
+
+        const freshCues = nextChunk.cues.filter(
+          (c) => c.start >= range.startSec - 1
+        );
+        if (freshCues.length === 0) {
+          io.to(roomId).emit("subtitles_updated", {
+            cues: [...accumulated],
+            targetLang,
+            provider: lastProvider,
+            isPartial: false,
+          });
+          saveSubtitleCache(videoKey, targetLang, lastProvider, accumulated);
+          return;
+        }
+
+        lastProvider = nextChunk.provider || lastProvider;
+        accumulated.push(...freshCues);
+        accumulated.sort((a, b) => a.start - b.start);
+        room.subtitles = [...accumulated];
+
+        const isDone = idx === ranges.length - 1;
+        io.to(roomId).emit("subtitles_updated", {
+          cues: [...accumulated],
+          targetLang,
+          provider: lastProvider,
+          isPartial: !isDone,
+        });
+        if (isDone) {
+          saveSubtitleCache(videoKey, targetLang, lastProvider, accumulated);
+        }
+      }
+    })().catch((err) =>
+      console.error("[Subtitle Progressive Video] Lỗi chạy nền:", err)
+    );
+    return;
+  }
+
   const aiResult = await generateSubtitlesWithGeminiVideo(
     room.videoState.videoUrl,
     room.videoState.videoType,
-    room.videoState.videoIdOrSrc,
+    videoIdSnap,
     targetLang,
     aiConfig.geminiKey
   );
@@ -238,33 +414,24 @@ app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
     return;
   }
 
+  if (!isJobValid()) return;
   room.subtitles = aiResult.cues;
   room.subtitleLang = targetLang;
 
-  if (isDbConnected()) {
-    SubtitleCacheModel.findOneAndUpdate(
-      { videoKey, targetLang },
-      {
-        videoKey,
-        targetLang,
-        provider: aiResult.provider,
-        cues: aiResult.cues,
-        createdAt: new Date(),
-      },
-      { upsert: true }
-    ).catch(() => {});
-  }
+  saveSubtitleCache(videoKey, targetLang, aiResult.provider, aiResult.cues);
 
   io.to(roomId).emit("subtitles_updated", {
     cues: aiResult.cues,
     targetLang,
     provider: aiResult.provider,
+    isPartial: false,
   });
 
   res.json({
     count: aiResult.cues.length,
     targetLang,
     provider: aiResult.provider,
+    isPartial: false,
   });
 });
 
@@ -272,6 +439,7 @@ app.post("/api/rooms/:roomId/subtitles/upload", async (req, res) => {
   const { roomId } = req.params;
   const content = String(req.body?.content || "");
   const targetLang = String(req.body?.targetLang || "vi");
+  const mode = req.body?.mode === "progressive" ? "progressive" : "full";
   const room = roomStore.getRoom(roomId);
   if (!room) {
     res.status(404).json({ error: "Không tìm thấy phòng đang hoạt động." });
@@ -287,11 +455,55 @@ app.post("/api/rooms/:roomId/subtitles/upload", async (req, res) => {
   }
 
   const aiConfig = extractAiConfig(req);
+  const videoIdSnap = room.videoState.videoIdOrSrc;
+  const jobId = nextSubtitleJobId(roomId);
+  const isJobValid = () =>
+    activeSubtitleJobs.get(roomId) === jobId &&
+    room.videoState.videoIdOrSrc === videoIdSnap;
+
+  if (mode === "progressive") {
+    const { firstCues, provider, hasMore, continueRemaining } =
+      await translateCuesProgressive(rawCues, targetLang, aiConfig);
+    if (!isJobValid()) return;
+
+    room.subtitles = firstCues;
+    room.subtitleLang = targetLang;
+    io.to(roomId).emit("subtitles_updated", {
+      cues: firstCues,
+      targetLang,
+      provider,
+      isPartial: hasMore,
+    });
+    res.json({
+      count: firstCues.length,
+      targetLang,
+      provider,
+      isPartial: hasMore,
+    });
+
+    if (hasMore) {
+      continueRemaining((cuesSoFar, prov, isDone) => {
+        if (!isJobValid()) return;
+        room.subtitles = cuesSoFar;
+        io.to(roomId).emit("subtitles_updated", {
+          cues: cuesSoFar,
+          targetLang,
+          provider: prov,
+          isPartial: !isDone,
+        });
+      }, isJobValid).catch((err) =>
+        console.error("[Subtitle Upload Progressive] Lỗi chạy nền:", err)
+      );
+    }
+    return;
+  }
+
   const { cues, provider } = await translateCuesWithGemini(
     rawCues,
     targetLang,
     aiConfig
   );
+  if (!isJobValid()) return;
   room.subtitles = cues;
   room.subtitleLang = targetLang;
 
@@ -299,9 +511,10 @@ app.post("/api/rooms/:roomId/subtitles/upload", async (req, res) => {
     cues,
     targetLang,
     provider,
+    isPartial: false,
   });
 
-  res.json({ count: cues.length, targetLang, provider });
+  res.json({ count: cues.length, targetLang, provider, isPartial: false });
 });
 
 async function persistMessage(msg: ChatMessage) {
