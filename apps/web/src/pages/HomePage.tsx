@@ -8,9 +8,7 @@ import {
   LogOut,
   Lock,
   Users,
-  Sparkles,
   Play,
-  Radio,
   Film,
 } from "lucide-react";
 import { AuthModal, type AuthUser } from "../components/AuthModal";
@@ -135,18 +133,10 @@ export default function HomePage() {
               <span className="font-bold text-lg tracking-tight text-[#FAFAFA]">
                 Tubgether
               </span>
-              <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-white/[0.06] text-[#A1A1AA] border border-white/[0.08]">
-                Watch Party
-              </span>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="hidden md:inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
-              <Radio className="w-3.5 h-3.5 animate-pulse" aria-hidden="true" />
-              Đồng bộ &lt; 100ms
-            </span>
-
             {authUser ? (
               <div className="flex items-center gap-2.5 pl-2 pr-1.5 py-1 rounded-full bg-[#18181B] border border-white/[0.08]">
                 <UserAvatar name={displayUser} size="sm" online />
@@ -186,11 +176,6 @@ export default function HomePage() {
 
           <div className="relative grid lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-7 space-y-4">
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/25">
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                Rạp chiếu chung • Voice Lounge • Gemini AI
-              </div>
-
               <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight leading-[1.15] text-[#FAFAFA]">
                 Xem video cùng bạn bè,{" "}
                 <span className="bg-gradient-to-r from-rose-400 via-pink-400 to-amber-300 bg-clip-text text-transparent">
@@ -200,8 +185,9 @@ export default function HomePage() {
 
               <p className="text-sm sm:text-base text-[#A1A1AA] leading-relaxed max-w-xl">
                 Hỗ trợ YouTube, Bilibili và link MP4. Mọi thao tác phát, tạm
-                dừng, tua video đều đồng bộ tức thì kèm nói chuyện Voice và trợ
-                lý AI tóm tắt hội thoại.
+                dừng, tua video đều đồng bộ tức thì cho cả phòng, tích hợp trò
+                chuyện Voice trực tiếp, phụ đề dịch đa ngôn ngữ, lồng tiếng AI
+                và trợ lý AI tóm tắt hội thoại.
               </p>
 
               <div className="pt-1 flex flex-wrap items-center gap-3">
