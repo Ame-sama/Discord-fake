@@ -242,7 +242,9 @@ export default function RoomPage() {
   };
 
   useEffect(() => {
-    if (videoState.videoUrl) {
+    const isDefaultVideo =
+      videoState.videoUrl === "https://www.youtube.com/watch?v=jfKfPfyJRdk";
+    if (videoState.videoUrl && !isDefaultVideo) {
       setVideoInput(videoState.videoUrl);
     }
   }, [videoState.videoUrl]);
