@@ -4,6 +4,7 @@ import { createServer } from "http";
 import { Server } from "socket.io";
 import dotenv from "dotenv";
 import bcrypt from "bcryptjs";
+import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
 import { ChatMessage, ControlMode, parseVideoUrl, roomStore } from "./roomStore.js";
 import { connectDB, isDbConnected } from "./db.js";
 import authRouter from "./routes/auth.js";
@@ -105,13 +106,59 @@ app.get("/api/rooms", (_req, res) => {
   });
 });
 
+const EDGE_VI_VOICES: Record<string, string> = {
+  hoaimy: "vi-VN-HoaiMyNeural",
+  namminh: "vi-VN-NamMinhNeural",
+};
+
+async function synthesizeEdgeTts(voiceName: string, text: string): Promise<Buffer> {
+  const tts = new MsEdgeTTS({
+    connectionTimeoutMs: 6000,
+    synthesisTimeoutMs: 12000,
+  });
+  await tts.setMetadata(
+    voiceName,
+    OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
+  );
+  const { audioStream } = tts.toStream(text);
+  const chunks: Buffer[] = [];
+  return new Promise<Buffer>((resolve, reject) => {
+    audioStream.on("data", (chunk: Buffer) => chunks.push(chunk));
+    audioStream.on("end", () => {
+      tts.close();
+      resolve(Buffer.concat(chunks));
+    });
+    audioStream.on("error", (err: Error) => {
+      tts.close();
+      reject(err);
+    });
+  });
+}
+
 app.get("/api/tts", async (req, res) => {
   const text = String(req.query.text || "").trim().slice(0, 200);
   const lang = String(req.query.lang || "vi").trim().slice(0, 10);
+  const voice = String(req.query.voice || "hoaimy").trim().toLowerCase();
   if (!text) {
     res.status(400).end();
     return;
   }
+
+  const edgeVoiceName = lang.startsWith("vi") ? EDGE_VI_VOICES[voice] : undefined;
+  if (edgeVoiceName) {
+    try {
+      const buf = await synthesizeEdgeTts(edgeVoiceName, text);
+      if (buf.byteLength > 0) {
+        res.setHeader("Content-Type", "audio/mpeg");
+        res.setHeader("Cache-Control", "public, max-age=3600");
+        res.send(buf);
+        return;
+      }
+    } catch (err) {
+      console.warn(`[TTS] Edge TTS (${edgeVoiceName}) fallback to Google:`, err);
+    }
+  }
+
   try {
     const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
       lang

@@ -39,7 +39,7 @@ import { UserAvatar } from "../components/UserAvatar";
 import { VoiceControlBar } from "../components/VoiceControlBar";
 import { useWatchParty } from "../hooks/useWatchParty";
 import { useVoiceChat } from "../hooks/useVoiceChat";
-import { useSubtitleTts } from "../hooks/useSubtitleTts";
+import { useSubtitleTts, type TtsVoiceOption } from "../hooks/useSubtitleTts";
 import { apiUrl } from "../lib/api";
 import {
   getAiHeaders,
@@ -159,6 +159,7 @@ export default function RoomPage() {
   const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(false);
   const [ttsRate, setTtsRate] = useState(1.15);
+  const [ttsVoice, setTtsVoice] = useState<TtsVoiceOption>("hoaimy");
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [hasCustomKey, setHasCustomKey] = useState(() =>
     hasAnyCustomKey(loadUserAiConfig())
@@ -189,6 +190,7 @@ export default function RoomPage() {
     currentTime: playerCurrentTime,
     targetLang,
     rate: ttsRate,
+    voice: ttsVoice,
   });
 
   const handleSummarize = async () => {
@@ -1063,11 +1065,13 @@ export default function RoomPage() {
         cueCount={subtitles.length}
         ttsEnabled={ttsEnabled}
         ttsRate={ttsRate}
+        ttsVoice={ttsVoice}
         onToggleEnabled={() => setSubtitleEnabled((s) => !s)}
         onToggleBilingual={() => setBilingual((b) => !b)}
         onChangeTargetLang={setTargetLang}
         onToggleTts={() => setTtsEnabled((t) => !t)}
         onChangeTtsRate={setTtsRate}
+        onChangeTtsVoice={setTtsVoice}
       />
 
       <AiSettingsModal

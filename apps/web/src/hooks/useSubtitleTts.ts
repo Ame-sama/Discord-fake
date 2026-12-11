@@ -10,6 +10,8 @@ const TTS_LANG_MAP: Record<string, string> = {
   zh: "zh-CN",
 };
 
+export type TtsVoiceOption = "hoaimy" | "namminh" | "google";
+
 interface UseSubtitleTtsOptions {
   enabled: boolean;
   isPlaying: boolean;
@@ -17,6 +19,7 @@ interface UseSubtitleTtsOptions {
   currentTime: number;
   targetLang: string;
   rate: number;
+  voice?: TtsVoiceOption;
 }
 
 export function useSubtitleTts({
@@ -26,6 +29,7 @@ export function useSubtitleTts({
   currentTime,
   targetLang,
   rate,
+  voice = "hoaimy",
 }: UseSubtitleTtsOptions) {
   const [supported] = useState(() => typeof window !== "undefined");
   const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
@@ -111,9 +115,9 @@ export function useSubtitleTts({
     // Prefer genuine cloud Vietnamese/target TTS audio stream so Chrome/Brave always speak true Vietnamese
     const textChunk = activeCue.translated.slice(0, 200);
     const ttsSrc = apiUrl(
-      `/api/tts?lang=${encodeURIComponent(targetLang)}&text=${encodeURIComponent(
-        textChunk
-      )}`
+      `/api/tts?lang=${encodeURIComponent(targetLang)}&voice=${encodeURIComponent(
+        voice
+      )}&text=${encodeURIComponent(textChunk)}`
     );
 
     if (!audioRef.current) {
@@ -128,7 +132,7 @@ export function useSubtitleTts({
     audio.play().catch(() => {
       speakWithBrowserFallback();
     });
-  }, [supported, enabled, isPlaying, cues, currentTime, targetLang, rate]);
+  }, [supported, enabled, isPlaying, cues, currentTime, targetLang, rate, voice]);
 
   return { supported };
 }
