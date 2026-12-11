@@ -7,7 +7,6 @@ import {
   LogIn,
   LogOut,
   Lock,
-  Tv,
   Users,
   Sparkles,
   Play,
@@ -127,9 +126,11 @@ export default function HomePage() {
       <header className="sticky top-0 z-30 h-16 bg-[#09090B]/80 backdrop-blur-xl border-b border-white/[0.07]">
         <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-amber-500 flex items-center justify-center text-white shadow-lg shadow-rose-500/20">
-              <Tv className="w-5 h-5" aria-hidden="true" />
-            </div>
+            <img
+              src="/logo.svg"
+              alt="Tubgether logo"
+              className="w-9 h-9 rounded-xl shadow-lg shadow-indigo-500/25"
+            />
             <div>
               <span className="font-bold text-lg tracking-tight text-[#FAFAFA]">
                 Tubgether
