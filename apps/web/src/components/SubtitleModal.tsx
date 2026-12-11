@@ -21,11 +21,9 @@ interface SubtitleModalProps {
   bilingual: boolean;
   targetLang: string;
   cueCount: number;
-  ttsEnabled: boolean;
   onToggleEnabled: () => void;
   onToggleBilingual: () => void;
   onChangeTargetLang: (lang: string) => void;
-  onToggleTts: () => void;
 }
 
 const TARGET_LANGUAGES = [
@@ -45,11 +43,9 @@ export function SubtitleModal({
   bilingual,
   targetLang,
   cueCount,
-  ttsEnabled,
   onToggleEnabled,
   onToggleBilingual,
   onChangeTargetLang,
-  onToggleTts,
 }: SubtitleModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [translationMode, setTranslationMode] = useState<"full" | "progressive">("full");
@@ -293,30 +289,6 @@ export function SubtitleModal({
                 <div className="text-[10px] opacity-80">Xem ngay đoạn đầu</div>
               </button>
             </div>
-          </div>
-
-          <div className="h-px bg-white/[0.06]" />
-
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <span className="text-xs font-semibold text-[#FAFAFA] block">
-                Lồng tiếng AI (TTS miễn phí)
-              </span>
-              <span className="text-[11px] text-[#A1A1AA]">
-                Tự đọc bản dịch theo từng câu phụ đề
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onToggleTts}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                ttsEnabled
-                  ? "bg-emerald-600 text-white"
-                  : "bg-[#27272A] text-[#A1A1AA]"
-              }`}
-            >
-              {ttsEnabled ? "Bật" : "Tắt"}
-            </button>
           </div>
         </div>
 

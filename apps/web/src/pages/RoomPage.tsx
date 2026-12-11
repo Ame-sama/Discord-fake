@@ -579,25 +579,23 @@ export default function RoomPage() {
                 )}
               </button>
 
-              {subtitles.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setTtsEnabled((t) => !t)}
-                  className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer border ${
-                    ttsEnabled
-                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
-                      : "bg-[#18181B] hover:bg-[#27272A] text-[#D4D4D8] border-white/[0.08]"
-                  }`}
-                  title="Bật/tắt Lồng tiếng AI đọc phụ đề miễn phí bằng trình duyệt"
-                >
-                  {ttsEnabled ? (
-                    <Volume2 className="w-4 h-4" />
-                  ) : (
-                    <VolumeX className="w-4 h-4" />
-                  )}
-                  <span className="hidden sm:inline">Lồng tiếng AI</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setTtsEnabled((t) => !t)}
+                className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer border ${
+                  ttsEnabled
+                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25"
+                    : "bg-[#18181B] hover:bg-[#27272A] text-[#D4D4D8] border-white/[0.08]"
+                }`}
+                title="Bật/tắt Lồng tiếng AI đọc phụ đề"
+              >
+                {ttsEnabled ? (
+                  <Volume2 className="w-4 h-4" />
+                ) : (
+                  <VolumeX className="w-4 h-4" />
+                )}
+                <span className="hidden sm:inline">Lồng tiếng AI</span>
+              </button>
 
               <VoiceControlBar
                 inVoice={inVoice}
@@ -1076,11 +1074,9 @@ export default function RoomPage() {
         bilingual={bilingual}
         targetLang={targetLang}
         cueCount={subtitles.length}
-        ttsEnabled={ttsEnabled}
         onToggleEnabled={() => setSubtitleEnabled((s) => !s)}
         onToggleBilingual={() => setBilingual((b) => !b)}
         onChangeTargetLang={setTargetLang}
-        onToggleTts={() => setTtsEnabled((t) => !t)}
       />
 
       <AiSettingsModal
