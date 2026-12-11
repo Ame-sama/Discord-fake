@@ -2,7 +2,7 @@ import nodemailer from "nodemailer";
 
 export function isSmtpConfigured(): boolean {
   return Boolean(
-    process.env.BREVO_API_KEY?.trim() ||
+    process.env.MAIL_WEBHOOK_URL?.trim() ||
       process.env.RESEND_API_KEY?.trim() ||
       (process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim())
   );
@@ -33,38 +33,27 @@ export async function sendVerificationEmail(
   const subject = `[Tubgether] Mã xác nhận tài khoản của bạn: ${code}`;
   const html = buildOtpHtml(displayName, code);
 
-  // 1. Brevo HTTP API (Port 443 — never blocked by Render Free Tier, sends to ANY email, 300/day free)
-  const brevoKey = process.env.BREVO_API_KEY?.trim();
-  if (brevoKey) {
-    const senderEmail =
-      process.env.SMTP_USER?.trim() ||
-      process.env.BREVO_SENDER_EMAIL?.trim() ||
-      "no-reply@tubgether.app";
+  // 1. Google Apps Script HTTPS Webhook (Port 443 — sends via Gmail to ANY email, no phone/domain needed)
+  const webhookUrl = process.env.MAIL_WEBHOOK_URL?.trim();
+  if (webhookUrl) {
     try {
-      const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      const res = await fetch(webhookUrl, {
         method: "POST",
-        headers: {
-          "accept": "application/json",
-          "content-type": "application/json",
-          "api-key": brevoKey,
-        },
-        body: JSON.stringify({
-          sender: { name: "Tubgether", email: senderEmail },
-          to: [{ email: toEmail, name: displayName }],
-          subject,
-          htmlContent: html,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to: toEmail, subject, html }),
       });
       if (res.ok) {
-        console.log(`[Mailer] Đã gửi OTP qua Brevo tới ${toEmail}`);
-        return { sentViaSmtp: true };
+        const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (data.ok !== false) {
+          console.log(`[Mailer] Đã gửi OTP qua Google Apps Script tới ${toEmail}`);
+          return { sentViaSmtp: true };
+        }
+        return { sentViaSmtp: false, smtpError: data.error || "Apps Script trả lỗi" };
       }
       const errBody = await res.text();
-      console.error("[Mailer] Brevo lỗi:", res.status, errBody);
-      return { sentViaSmtp: false, smtpError: `Brevo (${res.status}): ${errBody}` };
+      return { sentViaSmtp: false, smtpError: `Webhook (${res.status}): ${errBody}` };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Lỗi kết nối Brevo";
-      console.error("[Mailer] Brevo exception:", msg);
+      const msg = err instanceof Error ? err.message : "Lỗi kết nối Mail Webhook";
       return { sentViaSmtp: false, smtpError: msg };
     }
   }
