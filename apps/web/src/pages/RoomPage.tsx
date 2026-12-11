@@ -232,8 +232,13 @@ export default function RoomPage() {
     e.preventDefault();
     if (!videoInput.trim()) return;
     changeVideo(videoInput.trim());
-    setVideoInput("");
   };
+
+  useEffect(() => {
+    if (videoState.videoUrl) {
+      setVideoInput(videoState.videoUrl);
+    }
+  }, [videoState.videoUrl]);
 
   const handleInputChange = (val: string) => {
     setMessageInput(val);
@@ -471,8 +476,18 @@ export default function RoomPage() {
                     ? "Dán link YouTube, Bilibili (.com / .tv/vi) hoặc .mp4..."
                     : "Host đã khóa quyền đổi video & tua..."
                 }
-                className="w-full min-h-[42px] pl-10 pr-3.5 py-2 rounded-xl bg-[#111114] border border-white/[0.08] text-xs sm:text-sm text-[#FAFAFA] placeholder:text-[#71717A] focus:border-rose-500 disabled:opacity-50 transition"
+                className="w-full min-h-[42px] pl-10 pr-9 py-2 rounded-xl bg-[#111114] border border-white/[0.08] text-xs sm:text-sm text-[#FAFAFA] placeholder:text-[#71717A] focus:border-rose-500 disabled:opacity-50 transition"
               />
+              {videoInput && canControl && (
+                <button
+                  type="button"
+                  onClick={() => setVideoInput("")}
+                  aria-label="Xóa đường dẫn video"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-md flex items-center justify-center text-[#71717A] hover:text-[#FAFAFA] hover:bg-white/[0.08] transition cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
             <button
               type="submit"
