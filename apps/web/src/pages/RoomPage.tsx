@@ -158,7 +158,6 @@ export default function RoomPage() {
   const [targetLang, setTargetLang] = useState("vi");
   const [subtitleModalOpen, setSubtitleModalOpen] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(false);
-  const [ttsRate, setTtsRate] = useState(1.15);
   const [ttsVoice, setTtsVoice] = useState<TtsVoiceOption>("hoaimy");
   const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
   const [hasCustomKey, setHasCustomKey] = useState(() =>
@@ -197,7 +196,7 @@ export default function RoomPage() {
     cues: subtitles,
     currentTime: playerCurrentTime,
     targetLang,
-    rate: ttsRate,
+    rate: 1.15,
     voice: ttsVoice,
   });
 
@@ -1078,13 +1077,11 @@ export default function RoomPage() {
         targetLang={targetLang}
         cueCount={subtitles.length}
         ttsEnabled={ttsEnabled}
-        ttsRate={ttsRate}
         ttsVoice={ttsVoice}
         onToggleEnabled={() => setSubtitleEnabled((s) => !s)}
         onToggleBilingual={() => setBilingual((b) => !b)}
         onChangeTargetLang={setTargetLang}
         onToggleTts={() => setTtsEnabled((t) => !t)}
-        onChangeTtsRate={setTtsRate}
         onChangeTtsVoice={setTtsVoice}
       />
 

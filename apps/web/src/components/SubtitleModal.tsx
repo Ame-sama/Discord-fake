@@ -23,13 +23,11 @@ interface SubtitleModalProps {
   targetLang: string;
   cueCount: number;
   ttsEnabled: boolean;
-  ttsRate: number;
   ttsVoice: TtsVoiceOption;
   onToggleEnabled: () => void;
   onToggleBilingual: () => void;
   onChangeTargetLang: (lang: string) => void;
   onToggleTts: () => void;
-  onChangeTtsRate: (rate: number) => void;
   onChangeTtsVoice: (voice: TtsVoiceOption) => void;
 }
 
@@ -57,13 +55,11 @@ export function SubtitleModal({
   targetLang,
   cueCount,
   ttsEnabled,
-  ttsRate,
   ttsVoice,
   onToggleEnabled,
   onToggleBilingual,
   onChangeTargetLang,
   onToggleTts,
-  onChangeTtsRate,
   onChangeTtsVoice,
 }: SubtitleModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -321,31 +317,17 @@ export function SubtitleModal({
                 Tự đọc bản dịch theo từng câu phụ đề
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              {ttsEnabled && (
-                <select
-                  aria-label="Tốc độ đọc lồng tiếng"
-                  value={ttsRate}
-                  onChange={(e) => onChangeTtsRate(Number(e.target.value))}
-                  className="px-2 py-1 rounded-lg bg-[#18181B] border border-white/[0.1] text-[11px] text-[#FAFAFA]"
-                >
-                  <option value={1}>1.0x</option>
-                  <option value={1.15}>1.15x</option>
-                  <option value={1.3}>1.3x</option>
-                </select>
-              )}
-              <button
-                type="button"
-                onClick={onToggleTts}
-                className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                  ttsEnabled
-                    ? "bg-emerald-600 text-white"
-                    : "bg-[#27272A] text-[#A1A1AA]"
-                }`}
-              >
-                {ttsEnabled ? "Bật" : "Tắt"}
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onToggleTts}
+              className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                ttsEnabled
+                  ? "bg-emerald-600 text-white"
+                  : "bg-[#27272A] text-[#A1A1AA]"
+              }`}
+            >
+              {ttsEnabled ? "Bật" : "Tắt"}
+            </button>
           </div>
 
           <div className="space-y-1.5">
