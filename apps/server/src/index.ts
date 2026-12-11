@@ -120,47 +120,52 @@ function escapeXmlForSsml(text: string): string {
     .replace(/'/g, "&apos;");
 }
 
-let edgeTtsQueue: Promise<unknown> = Promise.resolve();
-
-async function synthesizeEdgeTtsOnce(
-  voiceName: string,
-  safeText: string
-): Promise<Buffer> {
-  const tts = new MsEdgeTTS({
-    connectionTimeoutMs: 6000,
-    synthesisTimeoutMs: 12000,
-  });
-  await tts.setMetadata(
-    voiceName,
-    OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
-  );
-  const { audioStream } = tts.toStream(safeText);
-  const chunks: Buffer[] = [];
-  return new Promise<Buffer>((resolve, reject) => {
-    audioStream.on("data", (chunk: Buffer) => chunks.push(chunk));
-    audioStream.on("end", () => {
-      tts.close();
-      resolve(Buffer.concat(chunks));
-    });
-    audioStream.on("error", (err: Error) => {
-      tts.close();
-      reject(err);
-    });
-  });
-}
+let edgeFailStreak = 0;
+let edgeBlockedUntil = 0;
 
 async function synthesizeEdgeTts(voiceName: string, text: string): Promise<Buffer> {
+  if (Date.now() < edgeBlockedUntil) {
+    throw new Error("Edge TTS circuit breaker open");
+  }
   const safeText = escapeXmlForSsml(text);
-  const run = edgeTtsQueue.then(async () => {
-    try {
-      return await synthesizeEdgeTtsOnce(voiceName, safeText);
-    } catch {
-      // Retry once in case Bing Edge TTS closed the WebSocket prematurely
-      return await synthesizeEdgeTtsOnce(voiceName, safeText);
-    }
+  const tts = new MsEdgeTTS({
+    connectionTimeoutMs: 2500,
+    synthesisTimeoutMs: 5000,
   });
-  edgeTtsQueue = run.catch(() => {});
-  return run;
+  try {
+    await tts.setMetadata(
+      voiceName,
+      OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
+    );
+    const { audioStream } = tts.toStream(safeText);
+    const chunks: Buffer[] = [];
+    const buf = await new Promise<Buffer>((resolve, reject) => {
+      const hardTimer = setTimeout(() => {
+        tts.close();
+        reject(new Error("Edge TTS hard timeout"));
+      }, 6000);
+      audioStream.on("data", (chunk: Buffer) => chunks.push(chunk));
+      audioStream.on("end", () => {
+        clearTimeout(hardTimer);
+        tts.close();
+        resolve(Buffer.concat(chunks));
+      });
+      audioStream.on("error", (err: Error) => {
+        clearTimeout(hardTimer);
+        tts.close();
+        reject(err);
+      });
+    });
+    edgeFailStreak = 0;
+    return buf;
+  } catch (err) {
+    tts.close();
+    edgeFailStreak += 1;
+    if (edgeFailStreak >= 3) {
+      edgeBlockedUntil = Date.now() + 60_000;
+    }
+    throw err;
+  }
 }
 
 const ttsAudioCache = new Map<string, Buffer>();

@@ -191,6 +191,29 @@ export function useSubtitleTts({
 
     const textChunk = activeCue.translated.slice(0, 200);
 
+    // If user is on Microsoft Edge (Windows), native HoaiMy/NamMinh voices are built-in at 0ms latency!
+    if (
+      targetLang === "vi" &&
+      (voice === "hoaimy" || voice === "namminh") &&
+      "speechSynthesis" in window
+    ) {
+      const targetToken = voice === "hoaimy" ? "hoaimy" : "namminh";
+      const nativeEdgeVoice = voicesRef.current.find(
+        (v) =>
+          v.lang.toLowerCase().startsWith("vi") &&
+          v.name.toLowerCase().includes(targetToken)
+      );
+      if (nativeEdgeVoice) {
+        const utterance = new SpeechSynthesisUtterance(textChunk);
+        utterance.lang = "vi-VN";
+        utterance.voice = nativeEdgeVoice;
+        const remainingWindow = Math.max(0.9, activeCue.end - currentTime);
+        utterance.rate = Math.min(1.45, Math.max(rate, textChunk.length / (remainingWindow * 14)));
+        window.speechSynthesis.speak(utterance);
+        return;
+      }
+    }
+
     void fetchTtsBlobUrl(textChunk, targetLang, voice).then((blobUrl) => {
       if (activeCueKeyRef.current !== cueKey) return;
       const latest = latestStateRef.current;
