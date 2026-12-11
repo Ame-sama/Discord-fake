@@ -111,7 +111,21 @@ const EDGE_VI_VOICES: Record<string, string> = {
   namminh: "vi-VN-NamMinhNeural",
 };
 
-async function synthesizeEdgeTts(voiceName: string, text: string): Promise<Buffer> {
+function escapeXmlForSsml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+let edgeTtsQueue: Promise<unknown> = Promise.resolve();
+
+async function synthesizeEdgeTtsOnce(
+  voiceName: string,
+  safeText: string
+): Promise<Buffer> {
   const tts = new MsEdgeTTS({
     connectionTimeoutMs: 6000,
     synthesisTimeoutMs: 12000,
@@ -120,7 +134,7 @@ async function synthesizeEdgeTts(voiceName: string, text: string): Promise<Buffe
     voiceName,
     OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3
   );
-  const { audioStream } = tts.toStream(text);
+  const { audioStream } = tts.toStream(safeText);
   const chunks: Buffer[] = [];
   return new Promise<Buffer>((resolve, reject) => {
     audioStream.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -133,6 +147,20 @@ async function synthesizeEdgeTts(voiceName: string, text: string): Promise<Buffe
       reject(err);
     });
   });
+}
+
+async function synthesizeEdgeTts(voiceName: string, text: string): Promise<Buffer> {
+  const safeText = escapeXmlForSsml(text);
+  const run = edgeTtsQueue.then(async () => {
+    try {
+      return await synthesizeEdgeTtsOnce(voiceName, safeText);
+    } catch {
+      // Retry once in case Bing Edge TTS closed the WebSocket prematurely
+      return await synthesizeEdgeTtsOnce(voiceName, safeText);
+    }
+  });
+  edgeTtsQueue = run.catch(() => {});
+  return run;
 }
 
 const ttsAudioCache = new Map<string, Buffer>();

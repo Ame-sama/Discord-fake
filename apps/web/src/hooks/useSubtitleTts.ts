@@ -40,8 +40,8 @@ export function useSubtitleTts({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const blobCacheRef = useRef<Map<string, string>>(new Map());
   const inFlightRef = useRef<Map<string, Promise<string | null>>>(new Map());
-  const latestStateRef = useRef({ enabled, isPlaying, currentTime, rate });
-  latestStateRef.current = { enabled, isPlaying, currentTime, rate };
+  const latestStateRef = useRef({ enabled, isPlaying, currentTime, rate, voice });
+  latestStateRef.current = { enabled, isPlaying, currentTime, rate, voice };
 
   useEffect(() => {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -151,8 +151,8 @@ export function useSubtitleTts({
 
     if (!enabled || !isPlaying || cues.length === 0) {
       activeCueKeyRef.current = "";
+      lastSpokenKeyRef.current = "";
       stopAll();
-      if (!enabled) lastSpokenKeyRef.current = "";
       return;
     }
 
@@ -161,7 +161,7 @@ export function useSubtitleTts({
     );
     if (!activeCue || !activeCue.translated) return;
 
-    const cueKey = `${activeCue.start}:${activeCue.translated}`;
+    const cueKey = `${voice}:${activeCue.start}:${activeCue.translated}`;
     if (lastSpokenKeyRef.current === cueKey) return;
     lastSpokenKeyRef.current = cueKey;
     activeCueKeyRef.current = cueKey;
@@ -194,8 +194,8 @@ export function useSubtitleTts({
     void fetchTtsBlobUrl(textChunk, targetLang, voice).then((blobUrl) => {
       if (activeCueKeyRef.current !== cueKey) return;
       const latest = latestStateRef.current;
-      // Do not speak if paused/disabled while waiting, or if video already passed this cue
-      if (!latest.enabled || !latest.isPlaying) return;
+      // Do not speak if paused/disabled/voice changed while waiting, or if video passed this cue
+      if (!latest.enabled || !latest.isPlaying || latest.voice !== voice) return;
       if (latest.currentTime > activeCue.end + 0.35) return;
 
       if (!blobUrl) {
