@@ -9,8 +9,6 @@ import {
   AlertCircle,
   CheckCircle2,
   Loader2,
-  Tv,
-  ShieldCheck,
 } from "lucide-react";
 import { apiUrl } from "../lib/api";
 
@@ -293,9 +291,11 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
         ) : (
           <div className="space-y-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 to-amber-500 flex items-center justify-center text-white shadow-lg shadow-rose-500/25">
-                <Tv className="w-5 h-5" aria-hidden="true" />
-              </div>
+              <img
+                src="/logo.svg"
+                alt="Tubgether logo"
+                className="w-10 h-10 rounded-xl shadow-lg shadow-rose-500/20"
+              />
               <div>
                 <h3
                   id="auth-modal-title"
@@ -619,10 +619,6 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                   : "Gửi mã xác nhận Email"}
               </button>
 
-              <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#A1A7B3] pt-1">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#22C55E]" />
-                <span>Dữ liệu được mã hóa an toàn với bcrypt & JWT</span>
-              </div>
             </>
           )}
         </form>
