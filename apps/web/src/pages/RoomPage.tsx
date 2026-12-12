@@ -245,29 +245,57 @@ export default function RoomPage() {
   };
 
   const mentionMatch = useMemo(() => {
-    const m = messageInput.match(/(?:^|\s)@([^\s@]*)$/);
+    const m = messageInput.match(/(?:^|\s)@([^@\n]{0,30})$/);
     return m ? m[1] : null;
   }, [messageInput]);
 
   const mentionSuggestions = useMemo(() => {
     if (mentionMatch === null) return [];
     const q = mentionMatch.toLowerCase();
+    const myNick = nickname.trim().toLowerCase();
     return members
-      .filter((m) => m.nickname.toLowerCase().includes(q))
+      .filter(
+        (m) =>
+          m.socketId !== socket?.id &&
+          m.nickname.trim().toLowerCase() !== myNick &&
+          m.nickname.toLowerCase().includes(q)
+      )
       .slice(0, 6);
-  }, [mentionMatch, members]);
+  }, [mentionMatch, members, nickname, socket]);
+
+  const allKnownNicknames = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of members) {
+      if (m.nickname.trim()) set.add(m.nickname.trim());
+    }
+    for (const msg of messages) {
+      if (msg.type === "user" && msg.sender.trim()) set.add(msg.sender.trim());
+    }
+    return Array.from(set).sort((a, b) => b.length - a.length);
+  }, [members, messages]);
 
   const handleSelectMention = (targetNick: string) => {
     setMessageInput((prev) =>
-      prev.replace(/(^|\s)@([^\s@]*)$/, `$1@${targetNick} `)
+      prev.replace(/(^|\s)@([^@\n]{0,30})$/, `$1@${targetNick} `)
     );
     window.setTimeout(() => chatInputRef.current?.focus(), 0);
   };
 
-  const renderMessageText = (text: string) => {
-    const parts = text.split(/(@[^\s]+)/g);
+  const renderMessageText = (text: string, senderName: string) => {
+    const targets = allKnownNicknames.filter(
+      (n) => n.toLowerCase() !== senderName.trim().toLowerCase()
+    );
+    if (targets.length === 0) return text;
+    const escaped = targets.map((n) =>
+      n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    );
+    const regex = new RegExp(
+      `(@(?:${escaped.join("|")}))(?=$|\\s|[.,!?;:])`,
+      "gi"
+    );
+    const parts = text.split(regex);
     return parts.map((part, idx) =>
-      part.startsWith("@") && part.length > 1 ? (
+      idx % 2 === 1 ? (
         <span
           key={idx}
           className="px-1 py-0.5 rounded bg-rose-500/20 text-rose-300 font-semibold"
@@ -842,7 +870,7 @@ export default function RoomPage() {
                       </div>
 
                       <p className="text-sm text-[#E4E4E7] break-words leading-relaxed pl-10">
-                        {renderMessageText(msg.text)}
+                        {renderMessageText(msg.text, msg.sender)}
                       </p>
                     </div>
                   )
