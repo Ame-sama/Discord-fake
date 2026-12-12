@@ -612,6 +612,38 @@ export async function translateSingleLineWithGemini(
   return { translated: clean, provider: "Original" };
 }
 
+function splitOriginalByWeights(original: string, weights: number[]): string[] {
+  const clean = original.trim();
+  if (!clean || weights.length <= 1) return [clean];
+  const words = clean.split(/\s+/);
+  if (words.length <= weights.length) {
+    return weights.map((_, i) => words[i] || "");
+  }
+
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+  const totalWords = words.length;
+  const result: string[] = [];
+  let wordCursor = 0;
+
+  for (let i = 0; i < weights.length; i++) {
+    if (i === weights.length - 1) {
+      result.push(words.slice(wordCursor).join(" "));
+      break;
+    }
+    const targetCount = Math.max(
+      1,
+      Math.round((weights[i] / totalWeight) * totalWords)
+    );
+    const remainingSlots = weights.length - 1 - i;
+    const maxAllowed = Math.max(1, totalWords - wordCursor - remainingSlots);
+    const take = Math.min(targetCount, maxAllowed);
+    result.push(words.slice(wordCursor, wordCursor + take).join(" "));
+    wordCursor += take;
+  }
+
+  return result;
+}
+
 function splitLongCues(cues: SubtitleCue[], maxChars = 70): SubtitleCue[] {
   const result: SubtitleCue[] = [];
 
@@ -650,6 +682,10 @@ function splitLongCues(cues: SubtitleCue[], maxChars = 70): SubtitleCue[] {
     }
 
     const totalChars = chunks.reduce((sum, ch) => sum + ch.length, 0) || 1;
+    const origChunks = splitOriginalByWeights(
+      cue.original,
+      chunks.map((ch) => ch.length)
+    );
     let cursor = cue.start;
 
     chunks.forEach((chunk, idx) => {
@@ -659,7 +695,7 @@ function splitLongCues(cues: SubtitleCue[], maxChars = 70): SubtitleCue[] {
       result.push({
         start: Number(cursor.toFixed(2)),
         end: nextEnd,
-        original: idx === 0 ? cue.original : "",
+        original: origChunks[idx] || "",
         translated: chunk,
       });
       cursor = nextEnd;
