@@ -644,10 +644,51 @@ function splitOriginalByWeights(original: string, weights: number[]): string[] {
   return result;
 }
 
-function splitLongCues(cues: SubtitleCue[], maxChars = 70): SubtitleCue[] {
-  const result: SubtitleCue[] = [];
+function splitSentences(text: string): string[] {
+  return text
+    .trim()
+    .split(/(?<=[.!?])\s+(?=[A-ZÀ-Ỹ0-9"“'(])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
+function splitLongCues(cues: SubtitleCue[], maxChars = 70): SubtitleCue[] {
+  // Pass 1: If a cue contains multiple sentences in BOTH original and translated with matching counts,
+  // align them 1-to-1 by sentence first so English and Vietnamese match sentence-for-sentence.
+  const aligned: SubtitleCue[] = [];
   for (const cue of cues) {
+    const transSents = splitSentences(cue.translated);
+    const origSents = splitSentences(cue.original);
+    const duration = cue.end - cue.start;
+    if (
+      transSents.length > 1 &&
+      transSents.length === origSents.length &&
+      duration > 1.5
+    ) {
+      const totalChars = transSents.reduce((s, x) => s + x.length, 0) || 1;
+      let cursor = cue.start;
+      transSents.forEach((ts, idx) => {
+        const share = (ts.length / totalChars) * duration;
+        const nextEnd =
+          idx === transSents.length - 1
+            ? cue.end
+            : Number((cursor + share).toFixed(2));
+        aligned.push({
+          start: Number(cursor.toFixed(2)),
+          end: nextEnd,
+          original: origSents[idx],
+          translated: ts,
+        });
+        cursor = nextEnd;
+      });
+    } else {
+      aligned.push(cue);
+    }
+  }
+
+  // Pass 2: Split any remaining long cue (> maxChars) proportionally in both languages
+  const result: SubtitleCue[] = [];
+  for (const cue of aligned) {
     const text = cue.translated.trim();
     const duration = cue.end - cue.start;
     if (text.length <= maxChars || duration <= 1.5) {

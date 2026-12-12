@@ -5,6 +5,7 @@ export interface ISubtitleCache {
   videoKey: string;
   targetLang: string;
   provider: string;
+  version?: number;
   cues: SubtitleCue[];
   createdAt: Date;
 }
@@ -13,6 +14,7 @@ const subtitleCacheSchema = new Schema<ISubtitleCache>({
   videoKey: { type: String, required: true, index: true },
   targetLang: { type: String, required: true },
   provider: { type: String, required: true },
+  version: { type: Number, default: 1 },
   cues: [
     {
       start: Number,
