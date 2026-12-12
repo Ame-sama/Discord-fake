@@ -211,6 +211,7 @@ class RoomStore {
     roomId: string;
     room?: RoomState;
     hostLeft?: boolean;
+    silentLeave?: boolean;
     leftNickname?: string;
   } | null {
     for (const [roomId, room] of this.rooms.entries()) {
@@ -226,12 +227,31 @@ class RoomStore {
         return { roomId, leftNickname };
       }
 
+      const sameNickMember = room.members.find(
+        (m) =>
+          m.nickname.trim().toLowerCase() === leftNickname.trim().toLowerCase()
+      );
+
+      let hostLeft = false;
       if (wasHost) {
-        room.hostSocketId = "";
-        room.pendingHostNickname = leftNickname;
+        if (sameNickMember) {
+          sameNickMember.isHost = true;
+          room.hostSocketId = sameNickMember.socketId;
+          room.pendingHostNickname = undefined;
+        } else {
+          room.hostSocketId = "";
+          room.pendingHostNickname = leftNickname;
+          hostLeft = true;
+        }
       }
 
-      return { roomId, room, hostLeft: wasHost, leftNickname };
+      return {
+        roomId,
+        room,
+        hostLeft,
+        silentLeave: Boolean(sameNickMember),
+        leftNickname,
+      };
     }
     return null;
   }

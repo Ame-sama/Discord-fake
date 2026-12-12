@@ -1113,7 +1113,7 @@ io.on("connection", (socket) => {
     const result = roomStore.leaveRoom(socket.id);
     if (result && result.room) {
       io.to(result.roomId).emit("voice_user_left", { socketId: socket.id });
-      if (result.leftNickname) {
+      if (result.leftNickname && !result.silentLeave) {
         const leaveText = result.hostLeft
           ? `Chủ phòng ${result.leftNickname} đã mất kết nối. Đang chờ 1 phút trước khi tự động chuyển quyền chủ phòng...`
           : `${result.leftNickname} đã rời phòng`;
