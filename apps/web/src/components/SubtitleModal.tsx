@@ -211,11 +211,11 @@ export function SubtitleModal({
               onClick={onToggleEnabled}
               className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 subtitleEnabled
-                  ? "bg-emerald-600 text-white"
-                  : "bg-[#27272A] text-[#A1A1AA]"
+                  ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                  : "bg-rose-600 hover:bg-rose-500 text-white"
               }`}
             >
-              {subtitleEnabled ? "ĐANG BẬT" : "ĐANG TẮT"}
+              {subtitleEnabled ? "Bật" : "Tắt"}
             </button>
           </div>
 
@@ -228,8 +228,8 @@ export function SubtitleModal({
               onClick={onToggleBilingual}
               className={`px-3 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 bilingual
-                  ? "bg-rose-600 text-white"
-                  : "bg-[#27272A] text-[#A1A1AA]"
+                  ? "bg-emerald-600 hover:bg-emerald-500 text-white"
+                  : "bg-rose-600 hover:bg-rose-500 text-white"
               }`}
             >
               {bilingual ? "Bật" : "Tắt"}

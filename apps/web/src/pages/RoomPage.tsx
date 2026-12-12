@@ -675,11 +675,6 @@ export default function RoomPage() {
               >
                 <Subtitles className="w-4 h-4" />
                 <span>Phụ đề AI</span>
-                {subtitles.length > 0 && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-black/35">
-                    {subtitles.length}
-                  </span>
-                )}
               </button>
 
               <button
