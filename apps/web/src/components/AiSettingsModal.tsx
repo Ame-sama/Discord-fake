@@ -58,6 +58,15 @@ export function AiSettingsModal({
 
   if (!isOpen) return null;
 
+  const updateConfig = (updater: (prev: UserAiConfig) => UserAiConfig) => {
+    setConfig((prev) => {
+      const next = updater(prev);
+      saveUserAiConfig(next);
+      onSaved?.();
+      return next;
+    });
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     saveUserAiConfig(config);
@@ -135,7 +144,7 @@ export function AiSettingsModal({
                 <button
                   key={p.id}
                   type="button"
-                  onClick={() => setConfig((c) => ({ ...c, provider: p.id }))}
+                  onClick={() => updateConfig((c) => ({ ...c, provider: p.id }))}
                   className={`p-3 rounded-xl border text-left transition cursor-pointer ${
                     config.provider === p.id
                       ? "bg-rose-500/15 border-rose-500/40 text-[#FAFAFA]"
@@ -186,7 +195,7 @@ export function AiSettingsModal({
                 type={showKeys ? "text" : "password"}
                 value={config.geminiKey}
                 onChange={(e) =>
-                  setConfig((c) => ({ ...c, geminiKey: e.target.value }))
+                  updateConfig((c) => ({ ...c, geminiKey: e.target.value }))
                 }
                 placeholder="AIzaSy... (để trống = dùng key server)"
                 className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#09090B] border border-white/[0.08] text-xs font-mono text-[#FAFAFA] placeholder:text-[#71717A] focus:border-rose-500"
@@ -205,7 +214,7 @@ export function AiSettingsModal({
                 type={showKeys ? "text" : "password"}
                 value={config.groqKey}
                 onChange={(e) =>
-                  setConfig((c) => ({ ...c, groqKey: e.target.value }))
+                  updateConfig((c) => ({ ...c, groqKey: e.target.value }))
                 }
                 placeholder="gsk_..."
                 className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#09090B] border border-white/[0.08] text-xs font-mono text-[#FAFAFA] placeholder:text-[#71717A] focus:border-rose-500"
@@ -224,7 +233,7 @@ export function AiSettingsModal({
                 type={showKeys ? "text" : "password"}
                 value={config.openrouterKey}
                 onChange={(e) =>
-                  setConfig((c) => ({ ...c, openrouterKey: e.target.value }))
+                  updateConfig((c) => ({ ...c, openrouterKey: e.target.value }))
                 }
                 placeholder="sk-or-v1-..."
                 className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#09090B] border border-white/[0.08] text-xs font-mono text-[#FAFAFA] placeholder:text-[#71717A] focus:border-rose-500"
