@@ -1011,6 +1011,18 @@ io.on("connection", (socket) => {
     }
   );
 
+  socket.on(
+    "voice_pcm",
+    (payload: { roomId: string; pcm: ArrayBuffer; sampleRate?: number }) => {
+      if (!payload?.roomId || !payload?.pcm) return;
+      socket.volatile.to(payload.roomId).emit("voice_pcm", {
+        fromSocketId: socket.id,
+        pcm: payload.pcm,
+        sampleRate: payload.sampleRate || 16000,
+      });
+    }
+  );
+
   socket.on("disconnect", (reason) => {
     const result = roomStore.leaveRoom(socket.id);
     if (result && result.room) {
