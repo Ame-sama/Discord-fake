@@ -47,7 +47,7 @@ function saveSubtitleCache(
   }
   SubtitleCacheModel.findOneAndUpdate(
     { videoKey, targetLang },
-    { videoKey, targetLang, provider, version: 2, cues, createdAt: new Date() },
+    { videoKey, targetLang, provider, version: 3, cues, createdAt: new Date() },
     { upsert: true }
   ).catch(() => {});
 }
@@ -248,7 +248,7 @@ app.post("/api/rooms/:roomId/subtitles/youtube", async (req, res) => {
         videoKey,
         targetLang,
       }).lean();
-      if (cached && cached.version === 2 && cached.cues?.length > 0) {
+      if (cached && cached.version === 3 && cached.cues?.length > 0) {
         room.subtitles = cached.cues;
         room.subtitleLang = targetLang;
         io.to(roomId).emit("subtitles_updated", {

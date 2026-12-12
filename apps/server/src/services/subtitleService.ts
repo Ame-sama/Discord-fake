@@ -367,7 +367,7 @@ async function translateRawBatch(
   keys: { geminiKey: string; groqKey: string; openrouterKey: string }
 ): Promise<{ cues: SubtitleCue[]; provider: string }> {
   const indexedLines = batch.map((c, idx) => `${idx}: ${c.text}`).join("\n");
-  const prompt = `Dịch danh sách các dòng phụ đề video sau sang ${langName} tự nhiên, ngắn gọn dễ đọc. Trả về ĐÚNG định dạng JSON array các chuỗi theo đúng thứ tự (độ dài array phải đúng bằng ${batch.length}), không thêm giải thích:\n\n${indexedLines}`;
+  const prompt = `Dịch danh sách các dòng phụ đề video sau sang ${langName} tự nhiên, ngắn gọn dễ đọc. Giữ nguyên số câu và dấu câu (. , ? !) tương ứng với từng câu gốc để ngắt phụ đề khớp hai ngôn ngữ. Trả về ĐÚNG định dạng JSON array các chuỗi theo đúng thứ tự (độ dài array phải đúng bằng ${batch.length}), không thêm giải thích:\n\n${indexedLines}`;
 
   let parsed: string[] | null = null;
   let usedProvider = "";
@@ -612,6 +612,33 @@ export async function translateSingleLineWithGemini(
   return { translated: clean, provider: "Original" };
 }
 
+const EN_CONJUNCTIONS = new Set([
+  "and",
+  "but",
+  "or",
+  "so",
+  "because",
+  "when",
+  "while",
+  "if",
+  "which",
+  "that",
+  "for",
+  "then",
+]);
+
+const VI_CONJUNCTIONS = new Set([
+  "và",
+  "nhưng",
+  "hoặc",
+  "nên",
+  "vì",
+  "khi",
+  "nếu",
+  "mà",
+  "để",
+]);
+
 function splitOriginalByWeights(original: string, weights: number[]): string[] {
   const clean = original.trim();
   if (!clean || weights.length <= 1) return [clean];
@@ -630,15 +657,36 @@ function splitOriginalByWeights(original: string, weights: number[]): string[] {
       result.push(words.slice(wordCursor).join(" "));
       break;
     }
-    const targetCount = Math.max(
+    const ideal = Math.max(
       1,
       Math.round((weights[i] / totalWeight) * totalWords)
     );
     const remainingSlots = weights.length - 1 - i;
     const maxAllowed = Math.max(1, totalWords - wordCursor - remainingSlots);
-    const take = Math.min(targetCount, maxAllowed);
-    result.push(words.slice(wordCursor, wordCursor + take).join(" "));
-    wordCursor += take;
+    const minK = Math.max(1, ideal - 3);
+    const maxK = Math.min(maxAllowed, ideal + 3);
+
+    let bestK = Math.min(ideal, maxAllowed);
+    let bestScore = -Infinity;
+
+    for (let k = minK; k <= maxK; k++) {
+      const endWord = words[wordCursor + k - 1] || "";
+      const nextWord = (words[wordCursor + k] || "")
+        .toLowerCase()
+        .replace(/[^a-z]/g, "");
+      let score = -Math.abs(k - ideal) * 0.8;
+      if (/[.!?]["')\]]*$/.test(endWord)) score += 10;
+      else if (/[,;:—–]$/.test(endWord)) score += 6;
+      else if (EN_CONJUNCTIONS.has(nextWord)) score += 3;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestK = k;
+      }
+    }
+
+    result.push(words.slice(wordCursor, wordCursor + bestK).join(" "));
+    wordCursor += bestK;
   }
 
   return result;
@@ -696,26 +744,45 @@ function splitLongCues(cues: SubtitleCue[], maxChars = 70): SubtitleCue[] {
       continue;
     }
 
-    // Split text into balanced chunks of <= maxChars at word/punctuation boundaries
+    // Split text into balanced chunks of <= maxChars at punctuation/conjunction boundaries
     const words = text.split(/\s+/);
     const chunks: string[] = [];
     let current = "";
 
-    for (const w of words) {
+    for (let wi = 0; wi < words.length; wi++) {
+      const w = words[wi];
       const candidate = current ? `${current} ${w}` : w;
       if (candidate.length > maxChars && current) {
         chunks.push(current);
         current = w;
       } else {
         current = candidate;
-        // Prefer breaking after comma/period/semicolon if chunk is already decent length
-        if (/[.,;!?]$/.test(w) && current.length >= maxChars * 0.55) {
+        const nextClean = (words[wi + 1] || "").toLowerCase();
+        const atSentenceEnd = /[.!?]["')\]]*$/.test(w);
+        const atClausePunct = /[,;:—–]$/.test(w);
+        const beforeConj = VI_CONJUNCTIONS.has(nextClean);
+        if (
+          (atSentenceEnd && current.length >= maxChars * 0.35) ||
+          (atClausePunct && current.length >= maxChars * 0.45) ||
+          (beforeConj && current.length >= maxChars * 0.6)
+        ) {
           chunks.push(current);
           current = "";
         }
       }
     }
     if (current) chunks.push(current);
+
+    // Avoid tiny 1-2 word orphan chunk at the end
+    if (
+      chunks.length >= 2 &&
+      chunks[chunks.length - 1].split(/\s+/).length <= 2 &&
+      chunks[chunks.length - 2].length + chunks[chunks.length - 1].length + 1 <=
+        maxChars + 18
+    ) {
+      const last = chunks.pop()!;
+      chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${last}`;
+    }
 
     if (chunks.length <= 1) {
       result.push(cue);
