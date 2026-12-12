@@ -95,6 +95,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
     const remoteLockTimerRef = useRef<number | null>(null);
     const lastYtTimeRef = useRef(0);
     const ytReadyRef = useRef(false);
+    const hasPlayedOnceRef = useRef(false);
+    const videoLoadedAtRef = useRef(Date.now());
     const [ytReady, setYtReady] = useState(false);
     const savedVolumeRef = useRef<{ yt: number | null; html5: number | null }>({
       yt: null,
@@ -122,6 +124,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
 
     // Initialize YouTube Player when videoType === 'youtube'
     useEffect(() => {
+      hasPlayedOnceRef.current = false;
+      videoLoadedAtRef.current = Date.now();
       if (videoState.videoType !== "youtube") {
         if (ytPlayerRef.current) {
           ytPlayerRef.current.destroy();
@@ -189,7 +193,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
               if (cancelled) return;
               ytReadyRef.current = true;
               setYtReady(true);
-              lockRemoteUpdates(800);
+              lockRemoteUpdates(1500);
               const vs = videoStateRef.current;
               if (vs.videoIdOrSrc !== videoState.videoIdOrSrc) {
                 if (vs.isPlaying) {
@@ -217,12 +221,21 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
               const rate = event.target.getPlaybackRate();
 
               if (event.data === YTState.PLAYING) {
+                hasPlayedOnceRef.current = true;
                 // Detect if user seeked significantly before playing
                 if (Math.abs(currentTime - lastYtTimeRef.current) > 1.5) {
                   onLocalActionRef.current("seek", currentTime, rate);
                 }
                 onLocalActionRef.current("play", currentTime, rate);
               } else if (event.data === YTState.PAUSED) {
+                // Ignore spurious PAUSED events on initial join / blocked autoplay
+                if (
+                  !hasPlayedOnceRef.current ||
+                  Date.now() - videoLoadedAtRef.current < 2500 ||
+                  !videoStateRef.current.isPlaying
+                ) {
+                  return;
+                }
                 onLocalActionRef.current("pause", currentTime, rate);
               }
               lastYtTimeRef.current = currentTime;
@@ -407,6 +420,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
             playsInline
             className="w-full h-full object-contain bg-black"
             onPlay={(e) => {
+              hasPlayedOnceRef.current = true;
               if (isRemoteUpdateRef.current || !canControlRef.current) return;
               onLocalActionRef.current(
                 "play",
@@ -415,7 +429,15 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(
               );
             }}
             onPause={(e) => {
-              if (isRemoteUpdateRef.current || !canControlRef.current) return;
+              if (
+                isRemoteUpdateRef.current ||
+                !canControlRef.current ||
+                !hasPlayedOnceRef.current ||
+                Date.now() - videoLoadedAtRef.current < 2500 ||
+                !videoStateRef.current.isPlaying
+              ) {
+                return;
+              }
               onLocalActionRef.current(
                 "pause",
                 e.currentTarget.currentTime,
