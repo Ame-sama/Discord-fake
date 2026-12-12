@@ -45,6 +45,8 @@ export function useWatchParty({
   const [socketInstance, setSocketInstance] = useState<Socket | null>(null);
   const [passwordRequired, setPasswordRequired] = useState(false);
   const [passwordError, setPasswordError] = useState("");
+  const [joinError, setJoinError] = useState("");
+  const [kickedReason, setKickedReason] = useState("");
   const [roomTitle, setRoomTitle] = useState(roomName || `Phòng #${roomId}`);
   const [members, setMembers] = useState<RoomMember[]>([]);
   const [isHost, setIsHost] = useState(false);
@@ -230,6 +232,20 @@ export function useWatchParty({
         );
       }, 2300);
     });
+
+    socket.on(
+      "join_error",
+      (data: { message?: string }) => {
+        setJoinError(data.message || "Không thể tham gia phòng.");
+      }
+    );
+
+    socket.on(
+      "kicked_from_room",
+      (data: { reason?: string }) => {
+        setKickedReason(data.reason || "Bạn đã bị chủ phòng mời ra khỏi phòng.");
+      }
+    );
 
     socket.on(
       "subtitles_updated",
@@ -466,11 +482,25 @@ export function useWatchParty({
     [isHost, roomId]
   );
 
+  const kickMember = useCallback(
+    (targetSocketId: string, durationMinutes: number) => {
+      if (!isHost) return;
+      socketRef.current?.emit("kick_member", {
+        roomId,
+        targetSocketId,
+        durationMinutes,
+      });
+    },
+    [isHost, roomId]
+  );
+
   return {
     socket: socketInstance,
     connected,
     passwordRequired,
     passwordError,
+    joinError,
+    kickedReason,
     roomTitle,
     members,
     isHost,
@@ -492,5 +522,6 @@ export function useWatchParty({
     sendReaction,
     submitRoomPassword,
     transferHost,
+    kickMember,
   };
 }

@@ -613,12 +613,34 @@ interface HeartbeatPayload {
   playbackRate: number;
 }
 
+const pendingHostTimers = new Map<string, NodeJS.Timeout>();
+
+function clearPendingHostTimer(roomId: string) {
+  const t = pendingHostTimers.get(roomId);
+  if (t) {
+    clearTimeout(t);
+    pendingHostTimers.delete(roomId);
+  }
+}
+
 io.on("connection", (socket) => {
   console.log(`[Socket] Connected: ${socket.id}`);
 
   socket.on("join_room", async (payload: JoinRoomPayload) => {
     const { roomId, roomName, nickname, password } = payload;
     if (!roomId) return;
+
+    const banRemainingMs = roomStore.checkBan(roomId, nickname);
+    if (banRemainingMs > 0) {
+      const remainText =
+        banRemainingMs >= 60_000
+          ? `${Math.ceil(banRemainingMs / 60_000)} phút`
+          : `${Math.ceil(banRemainingMs / 1000)} giây`;
+      socket.emit("join_error", {
+        message: `Bạn đã bị chủ phòng mời ra khỏi phòng. Vui lòng thử lại sau ${remainText}.`,
+      });
+      return;
+    }
 
     let existingRoom = roomStore.getRoom(roomId);
     let dbRoom = null;
@@ -688,6 +710,22 @@ io.on("connection", (socket) => {
         initialMessages,
       }
     );
+
+    if (member.isHost && pendingHostTimers.has(roomId)) {
+      clearPendingHostTimer(roomId);
+      const returnMsg: ChatMessage = {
+        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        roomId,
+        senderSocketId: "system",
+        sender: "Hệ thống",
+        isHost: false,
+        text: `Chủ phòng ${member.nickname} đã kết nối lại.`,
+        type: "system",
+        createdAt: Date.now(),
+      };
+      roomStore.addMessage(roomId, returnMsg);
+      socket.to(roomId).emit("chat_message", returnMsg);
+    }
 
     if (isNewRoom && isDbConnected()) {
       RoomModel.findOneAndUpdate(
@@ -1023,18 +1061,69 @@ io.on("connection", (socket) => {
     }
   );
 
+  socket.on(
+    "kick_member",
+    (payload: {
+      roomId: string;
+      targetSocketId: string;
+      durationMinutes: number;
+    }) => {
+      const result = roomStore.kickMember(
+        payload.roomId,
+        socket.id,
+        payload.targetSocketId,
+        payload.durationMinutes
+      );
+      if (!result) return;
+
+      const { room, kickedNickname, durationMinutes } = result;
+      io.to(payload.targetSocketId).emit("kicked_from_room", {
+        roomId: payload.roomId,
+        durationMinutes,
+        reason: `Bạn đã bị chủ phòng mời ra khỏi phòng (chờ ${durationMinutes} phút để vào lại).`,
+      });
+      io.sockets.sockets.get(payload.targetSocketId)?.leave(payload.roomId);
+
+      io.to(payload.roomId).emit("voice_user_left", {
+        socketId: payload.targetSocketId,
+      });
+
+      const sysMsg: ChatMessage = {
+        id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        roomId: payload.roomId,
+        senderSocketId: "system",
+        sender: "Hệ thống",
+        isHost: false,
+        text: `${kickedNickname} đã bị chủ phòng mời ra khỏi phòng (${durationMinutes} phút).`,
+        type: "system",
+        createdAt: Date.now(),
+      };
+      roomStore.addMessage(payload.roomId, sysMsg);
+      persistMessage(sysMsg);
+
+      io.to(payload.roomId).emit("chat_message", sysMsg);
+      io.to(payload.roomId).emit("members_updated", {
+        members: room.members,
+        hostSocketId: room.hostSocketId,
+      });
+    }
+  );
+
   socket.on("disconnect", (reason) => {
     const result = roomStore.leaveRoom(socket.id);
     if (result && result.room) {
       io.to(result.roomId).emit("voice_user_left", { socketId: socket.id });
       if (result.leftNickname) {
+        const leaveText = result.hostLeft
+          ? `Chủ phòng ${result.leftNickname} đã mất kết nối. Đang chờ 1 phút trước khi tự động chuyển quyền chủ phòng...`
+          : `${result.leftNickname} đã rời phòng`;
         const leaveMsg: ChatMessage = {
           id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           roomId: result.roomId,
           senderSocketId: "system",
           sender: "Hệ thống",
           isHost: false,
-          text: `${result.leftNickname} đã rời phòng`,
+          text: leaveText,
           type: "system",
           createdAt: Date.now(),
         };
@@ -1042,10 +1131,46 @@ io.on("connection", (socket) => {
         io.to(result.roomId).emit("chat_message", leaveMsg);
       }
 
+      if (result.hostLeft) {
+        clearPendingHostTimer(result.roomId);
+        const timer = setTimeout(() => {
+          pendingHostTimers.delete(result.roomId);
+          const promoted = roomStore.promotePendingHost(result.roomId);
+          if (!promoted) return;
+          const { room: updatedRoom, newHost } = promoted;
+          if (isDbConnected()) {
+            RoomModel.updateOne(
+              { roomId: result.roomId },
+              { hostName: newHost.nickname, lastActiveAt: new Date() }
+            ).catch(() => {});
+          }
+          const transferMsg: ChatMessage = {
+            id: `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            roomId: result.roomId,
+            senderSocketId: "system",
+            sender: "Hệ thống",
+            isHost: false,
+            text: `Chủ phòng cũ đã vắng mặt quá 1 phút. Quyền chủ phòng được chuyển cho ${newHost.nickname}.`,
+            type: "system",
+            createdAt: Date.now(),
+          };
+          roomStore.addMessage(result.roomId, transferMsg);
+          persistMessage(transferMsg);
+          io.to(result.roomId).emit("chat_message", transferMsg);
+          io.to(result.roomId).emit("members_updated", {
+            members: updatedRoom.members,
+            hostSocketId: updatedRoom.hostSocketId,
+          });
+        }, 60_000);
+        pendingHostTimers.set(result.roomId, timer);
+      }
+
       io.to(result.roomId).emit("members_updated", {
         members: result.room.members,
         hostSocketId: result.room.hostSocketId,
       });
+    } else if (result && !result.room) {
+      clearPendingHostTimer(result.roomId);
     }
     console.log(`[Socket] Disconnected: ${socket.id} (${reason})`);
   });

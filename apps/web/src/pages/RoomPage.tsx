@@ -26,6 +26,7 @@ import {
   PhoneOff,
   Subtitles,
   KeyRound,
+  UserX,
 } from "lucide-react";
 import {
   VideoPlayer,
@@ -46,7 +47,7 @@ import {
   hasAnyCustomKey,
   loadUserAiConfig,
 } from "../lib/aiKeys";
-import type { ChatMessage } from "../types/watchParty";
+import type { ChatMessage, RoomMember } from "../types/watchParty";
 
 function formatClockTime(ts: number) {
   const d = new Date(ts);
@@ -93,6 +94,8 @@ export default function RoomPage() {
     connected,
     passwordRequired,
     passwordError,
+    joinError,
+    kickedReason,
     roomTitle,
     members,
     isHost,
@@ -114,6 +117,7 @@ export default function RoomPage() {
     sendReaction,
     submitRoomPassword,
     transferHost,
+    kickMember,
   } = useWatchParty({
     roomId,
     roomName: state.roomName,
@@ -148,6 +152,11 @@ export default function RoomPage() {
   const [messageInput, setMessageInput] = useState("");
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [roomPasswordInput, setRoomPasswordInput] = useState("");
+  const [confirmTransferTarget, setConfirmTransferTarget] =
+    useState<RoomMember | null>(null);
+  const [kickTarget, setKickTarget] = useState<RoomMember | null>(null);
+  const [kickDurationMinutes, setKickDurationMinutes] = useState(5);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
   const [summaryText, setSummaryText] = useState("");
   const [summaryProvider, setSummaryProvider] = useState("");
   const [summarizing, setSummarizing] = useState(false);
@@ -233,6 +242,42 @@ export default function RoomPage() {
     navigator.clipboard.writeText(window.location.href);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const mentionMatch = useMemo(() => {
+    const m = messageInput.match(/(?:^|\s)@([^\s@]*)$/);
+    return m ? m[1] : null;
+  }, [messageInput]);
+
+  const mentionSuggestions = useMemo(() => {
+    if (mentionMatch === null) return [];
+    const q = mentionMatch.toLowerCase();
+    return members
+      .filter((m) => m.nickname.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [mentionMatch, members]);
+
+  const handleSelectMention = (targetNick: string) => {
+    setMessageInput((prev) =>
+      prev.replace(/(^|\s)@([^\s@]*)$/, `$1@${targetNick} `)
+    );
+    window.setTimeout(() => chatInputRef.current?.focus(), 0);
+  };
+
+  const renderMessageText = (text: string) => {
+    const parts = text.split(/(@[^\s]+)/g);
+    return parts.map((part, idx) =>
+      part.startsWith("@") && part.length > 1 ? (
+        <span
+          key={idx}
+          className="px-1 py-0.5 rounded bg-rose-500/20 text-rose-300 font-semibold"
+        >
+          {part}
+        </span>
+      ) : (
+        <span key={idx}>{part}</span>
+      )
+    );
   };
 
   const handleLoadVideo = (e: React.FormEvent) => {
@@ -404,6 +449,36 @@ export default function RoomPage() {
           } text-white text-xs text-center py-1.5 px-4 font-semibold shrink-0`}
         >
           {voiceError || notice}
+        </div>
+      )}
+
+      {/* Kicked / Join Error Screen */}
+      {(joinError || kickedReason) && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-[400px] bg-[#18181B] border border-rose-500/30 rounded-2xl p-6 shadow-2xl space-y-4 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+              <UserX className="w-6 h-6" />
+            </div>
+            <h3 className="text-base font-bold text-[#FAFAFA]">
+              {kickedReason
+                ? "Bạn đã bị mời khỏi phòng"
+                : "Không thể tham gia phòng"}
+            </h3>
+            <p className="text-xs text-[#A1A1AA] leading-relaxed">
+              {kickedReason || joinError}
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate("/")}
+              className="w-full min-h-[42px] rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-semibold transition cursor-pointer"
+            >
+              Quay lại trang chủ
+            </button>
+          </div>
         </div>
       )}
 
@@ -767,7 +842,7 @@ export default function RoomPage() {
                       </div>
 
                       <p className="text-sm text-[#E4E4E7] break-words leading-relaxed pl-10">
-                        {msg.text}
+                        {renderMessageText(msg.text)}
                       </p>
                     </div>
                   )
@@ -800,21 +875,54 @@ export default function RoomPage() {
 
               <form
                 onSubmit={handleSendMessage}
-                className={`p-3 border-t border-white/[0.07] ${
+                className={`relative p-3 border-t border-white/[0.07] ${
                   replyTo ? "pt-0 border-t-0" : ""
                 }`}
               >
+                {mentionSuggestions.length > 0 && (
+                  <div className="absolute left-3 right-3 bottom-full mb-1.5 rounded-xl bg-[#18181B] border border-white/[0.12] shadow-2xl overflow-hidden z-20">
+                    <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#A1A1AA] border-b border-white/[0.06]">
+                      Tag thành viên (@)
+                    </div>
+                    {mentionSuggestions.map((m) => (
+                      <button
+                        key={m.socketId}
+                        type="button"
+                        onClick={() => handleSelectMention(m.nickname)}
+                        className="w-full px-3 py-2 flex items-center justify-between text-left text-xs text-[#FAFAFA] hover:bg-rose-500/15 transition cursor-pointer"
+                      >
+                        <span className="font-medium flex items-center gap-2">
+                          <span className="text-rose-400">@</span>
+                          {m.nickname}
+                        </span>
+                        {m.isHost && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">
+                            Host
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 <div
                   className={`flex items-center gap-2 bg-[#18181B] border border-white/[0.08] px-3 py-2 ${
                     replyTo ? "rounded-b-xl" : "rounded-xl"
                   }`}
                 >
                   <input
+                    ref={chatInputRef}
                     type="text"
                     aria-label="Nhập tin nhắn thảo luận"
                     value={messageInput}
                     onChange={(e) => handleInputChange(e.target.value)}
-                    placeholder="Nhắn tin thảo luận cùng phòng..."
+                    onKeyDown={(e) => {
+                      if (e.key === "Tab" && mentionSuggestions.length > 0) {
+                        e.preventDefault();
+                        handleSelectMention(mentionSuggestions[0].nickname);
+                      }
+                    }}
+                    placeholder="Nhắn tin thảo luận (gõ @ để tag)..."
                     className="flex-1 bg-transparent text-sm text-[#FAFAFA] placeholder:text-[#71717A] focus:outline-none"
                   />
                   <button
@@ -953,15 +1061,29 @@ export default function RoomPage() {
                         </span>
                       ) : (
                         isHost && (
-                          <button
-                            type="button"
-                            onClick={() => transferHost(m.socketId)}
-                            className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer shrink-0"
-                            title={`Nhường quyền chủ phòng cho ${m.nickname}`}
-                          >
-                            <Crown className="w-3 h-3" />
-                            Nhường Host
-                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmTransferTarget(m)}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
+                              title={`Nhường quyền chủ phòng cho ${m.nickname}`}
+                            >
+                              <Crown className="w-3 h-3" />
+                              Nhường Host
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setKickDurationMinutes(5);
+                                setKickTarget(m);
+                              }}
+                              className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] font-semibold flex items-center gap-1 transition cursor-pointer"
+                              title={`Mời ${m.nickname} ra khỏi phòng`}
+                            >
+                              <UserX className="w-3 h-3" />
+                              Kick
+                            </button>
+                          </div>
                         )
                       )}
                     </div>
@@ -1084,6 +1206,142 @@ export default function RoomPage() {
         onClose={() => setAiSettingsOpen(false)}
         onSaved={() => setHasCustomKey(hasAnyCustomKey(loadUserAiConfig()))}
       />
+
+      {/* Confirm Transfer Host Modal */}
+      {confirmTransferTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-[380px] bg-[#18181B] border border-white/[0.1] rounded-2xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center justify-center">
+                <Crown className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#FAFAFA]">
+                  Xác nhận nhường quyền Host
+                </h3>
+                <p className="text-xs text-[#A1A1AA]">
+                  Bạn sẽ trở thành thành viên thường.
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-[#D4D4D8] leading-relaxed">
+              Bạn có chắc chắn muốn nhường quyền chủ phòng cho{" "}
+              <strong className="text-amber-300">
+                {confirmTransferTarget.nickname}
+              </strong>
+              ?
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmTransferTarget(null)}
+                className="px-3.5 py-2 rounded-xl bg-[#27272A] hover:bg-[#3F3F46] text-xs font-semibold text-[#D4D4D8] transition cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  transferHost(confirmTransferTarget.socketId);
+                  setConfirmTransferTarget(null);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-xs font-semibold text-white transition cursor-pointer"
+              >
+                Xác nhận nhường Host
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Kick Member Modal with Host-configured Ban Duration */}
+      {kickTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-[400px] bg-[#18181B] border border-white/[0.1] rounded-2xl p-5 shadow-2xl space-y-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center">
+                <UserX className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-[#FAFAFA]">
+                  Mời {kickTarget.nickname} khỏi phòng
+                </h3>
+                <p className="text-xs text-[#A1A1AA]">
+                  Chọn thời gian khóa trước khi người này có thể vào lại.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="grid grid-cols-5 gap-1.5">
+                {[1, 5, 15, 30, 60].map((mins) => (
+                  <button
+                    key={mins}
+                    type="button"
+                    onClick={() => setKickDurationMinutes(mins)}
+                    className={`py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer ${
+                      kickDurationMinutes === mins
+                        ? "bg-rose-500/20 border-rose-500/50 text-rose-300"
+                        : "bg-[#09090B] border-white/[0.08] text-[#A1A1AA] hover:border-white/[0.2]"
+                    }`}
+                  >
+                    {mins}p
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="kick-duration-input"
+                  className="text-xs text-[#A1A1AA] shrink-0"
+                >
+                  Tùy chỉnh (phút):
+                </label>
+                <input
+                  id="kick-duration-input"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  value={kickDurationMinutes}
+                  onChange={(e) =>
+                    setKickDurationMinutes(
+                      Math.max(1, Math.min(1440, Number(e.target.value) || 1))
+                    )
+                  }
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#09090B] border border-white/[0.1] text-xs text-[#FAFAFA] focus:outline-none focus:border-rose-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setKickTarget(null)}
+                className="px-3.5 py-2 rounded-xl bg-[#27272A] hover:bg-[#3F3F46] text-xs font-semibold text-[#D4D4D8] transition cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  kickMember(kickTarget.socketId, kickDurationMinutes);
+                  setKickTarget(null);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white transition cursor-pointer"
+              >
+                Xác nhận Kick ({kickDurationMinutes} phút)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -43,6 +43,8 @@ export interface RoomState {
   roomId: string;
   roomName: string;
   hostSocketId: string;
+  pendingHostNickname?: string;
+  kickedBans?: Map<string, number>;
   controlMode: ControlMode;
   passwordHash?: string;
   videoState: VideoState;
@@ -175,15 +177,23 @@ class RoomStore {
       this.rooms.set(roomId, room);
     }
 
+    const cleanNick = nickname.trim() || "Guest";
     const existingIndex = room.members.findIndex((m) => m.socketId === socketId);
-    const isHost = room.members.length === 0 || room.hostSocketId === socketId;
+    const isReturningHost =
+      Boolean(room.pendingHostNickname) &&
+      cleanNick.toLowerCase() === room.pendingHostNickname!.toLowerCase();
+    const isHost =
+      room.members.length === 0 ||
+      room.hostSocketId === socketId ||
+      isReturningHost;
     if (isHost) {
       room.hostSocketId = socketId;
+      room.pendingHostNickname = undefined;
     }
 
     const member: RoomMember = {
       socketId,
-      nickname: nickname.trim() || "Guest",
+      nickname: cleanNick,
       isHost,
       joinedAt: Date.now(),
     };
@@ -200,7 +210,7 @@ class RoomStore {
   leaveRoom(socketId: string): {
     roomId: string;
     room?: RoomState;
-    newHostId?: string;
+    hostLeft?: boolean;
     leftNickname?: string;
   } | null {
     for (const [roomId, room] of this.rooms.entries()) {
@@ -216,16 +226,67 @@ class RoomStore {
         return { roomId, leftNickname };
       }
 
-      let newHostId: string | undefined;
       if (wasHost) {
-        room.members[0].isHost = true;
-        room.hostSocketId = room.members[0].socketId;
-        newHostId = room.hostSocketId;
+        room.hostSocketId = "";
+        room.pendingHostNickname = leftNickname;
       }
 
-      return { roomId, room, newHostId, leftNickname };
+      return { roomId, room, hostLeft: wasHost, leftNickname };
     }
     return null;
+  }
+
+  promotePendingHost(roomId: string): {
+    room: RoomState;
+    newHost: RoomMember;
+  } | null {
+    const room = this.rooms.get(roomId);
+    if (!room || room.members.length === 0 || room.hostSocketId) return null;
+    room.members[0].isHost = true;
+    room.hostSocketId = room.members[0].socketId;
+    room.pendingHostNickname = undefined;
+    return { room, newHost: room.members[0] };
+  }
+
+  checkBan(roomId: string, nickname: string): number {
+    const room = this.rooms.get(roomId);
+    if (!room?.kickedBans) return 0;
+    const key = (nickname.trim() || "Guest").toLowerCase();
+    const until = room.kickedBans.get(key);
+    if (!until) return 0;
+    const remaining = until - Date.now();
+    if (remaining <= 0) {
+      room.kickedBans.delete(key);
+      return 0;
+    }
+    return remaining;
+  }
+
+  kickMember(
+    roomId: string,
+    hostSocketId: string,
+    targetSocketId: string,
+    durationMinutes: number
+  ): {
+    room: RoomState;
+    kickedNickname: string;
+    durationMinutes: number;
+  } | null {
+    const room = this.rooms.get(roomId);
+    if (!room || room.hostSocketId !== hostSocketId) return null;
+    if (hostSocketId === targetSocketId) return null;
+
+    const idx = room.members.findIndex((m) => m.socketId === targetSocketId);
+    if (idx === -1) return null;
+
+    const kickedNickname = room.members[idx].nickname;
+    room.members.splice(idx, 1);
+
+    const mins = Math.max(0.5, Math.min(1440, Number(durationMinutes) || 5));
+    if (!room.kickedBans) room.kickedBans = new Map();
+    room.kickedBans.set(kickedNickname.trim().toLowerCase(), Date.now() + mins * 60_000);
+
+    return { room, kickedNickname, durationMinutes: mins };
   }
 
   getMember(roomId: string, socketId: string): RoomMember | undefined {
