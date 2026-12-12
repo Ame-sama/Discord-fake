@@ -176,7 +176,7 @@ export default function RoomPage() {
 
   // Sync subtitle timer (100ms when AI dubbing is active for tight lip/cue sync, 250ms otherwise)
   useEffect(() => {
-    if (!subtitleEnabled || subtitles.length === 0) return;
+    if ((!subtitleEnabled && !ttsEnabled) || subtitles.length === 0) return;
     const stepMs = ttsEnabled ? 100 : 250;
     const timer = window.setInterval(() => {
       if (videoState.videoType === "bilibili") {
@@ -194,9 +194,9 @@ export default function RoomPage() {
     return () => window.clearInterval(timer);
   }, [subtitleEnabled, subtitles.length, ttsEnabled, videoState.videoType, videoState.isPlaying]);
 
-  // AI Dubbing (TTS) — stops immediately on pause & ducks original video audio
+  // AI Dubbing (TTS) — works independently of subtitle overlay visibility
   useSubtitleTts({
-    enabled: ttsEnabled && subtitleEnabled,
+    enabled: ttsEnabled,
     isPlaying:
       videoState.videoType === "bilibili"
         ? videoState.isPlaying
@@ -619,7 +619,6 @@ export default function RoomPage() {
               canControl={canControl}
               duckAudio={
                 ttsEnabled &&
-                subtitleEnabled &&
                 videoState.isPlaying &&
                 subtitles.length > 0
               }
